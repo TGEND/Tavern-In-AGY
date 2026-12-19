@@ -3,7 +3,7 @@ import type { App } from '@modelcontextprotocol/ext-apps';
 /**
  * Invoke a TavernInAGY MCP tool from the side-pane UI.
  * All internal `story_app_*` actions are routed through the unified
- * `story_app_call` dispatcher so the plugin only registers 7 MCP tools total.
+ * `story_app_call` dispatcher so the plugin registers a small fixed set of MCP tools.
  */
 export function callAppTool(
   app: App,

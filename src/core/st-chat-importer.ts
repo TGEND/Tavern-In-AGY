@@ -271,7 +271,28 @@ export function parseSillyTavernChatJsonl(
   const defaultUserName = userName ?? readUserName(options.fallbackUserName);
 
   const commitTurn = (userMessage: string | undefined, aiMsg: RawStMessage | null) => {
-    const rawNarrative = aiMsg && typeof aiMsg.mes === 'string' ? aiMsg.mes : '';
+    // SillyTavern stores alternate assistant replies in `swipes` (oldest first) with the
+    // active index in `swipe_id`; `mes` mirrors the selected swipe.
+    const rawSwipes =
+      aiMsg && Array.isArray(aiMsg.swipes)
+        ? aiMsg.swipes.filter((item): item is string => typeof item === 'string')
+        : [];
+    const hasSwipeVersions = rawSwipes.length > 1;
+    const requestedSwipeId =
+      aiMsg && typeof aiMsg.swipe_id === 'number' && Number.isInteger(aiMsg.swipe_id)
+        ? aiMsg.swipe_id
+        : 0;
+    const selectedSwipeId = hasSwipeVersions
+      ? requestedSwipeId >= 0 && requestedSwipeId < rawSwipes.length
+        ? requestedSwipeId
+        : 0
+      : undefined;
+    const rawNarrative =
+      hasSwipeVersions && selectedSwipeId !== undefined
+        ? rawSwipes[selectedSwipeId]
+        : aiMsg && typeof aiMsg.mes === 'string'
+          ? aiMsg.mes
+          : '';
     const extractedMem = extractMemorySummary(rawNarrative);
     const persistedNarrative =
       extractedMem.matchedTag === 'memory_summary' ? extractedMem.strippedText : rawNarrative;
@@ -310,6 +331,17 @@ export function parseSillyTavernChatJsonl(
           : undefined),
       );
       if (importedOptions.length > 0) turn.options = importedOptions;
+      if (hasSwipeVersions && selectedSwipeId !== undefined) {
+        turn.swipes = rawSwipes;
+        turn.swipeId = selectedSwipeId;
+        if (importedOptions.length > 0) {
+          // ST options are message-level; align them to the selected swipe and leave
+          // unknown alternates as null until they are generated or imported again.
+          turn.swipeOptions = rawSwipes.map((_, index) =>
+            index === selectedSwipeId ? importedOptions : null,
+          );
+        }
+      }
     }
 
     turns.push(turn);

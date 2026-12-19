@@ -150,6 +150,23 @@ export interface LiveCharacterState {
   updatedAt: string;
 }
 
+export interface StoryOption {
+  label: string;
+  category: string;
+  text: string;
+}
+
+export interface PendingSwipeArchive {
+  turnId: string;
+  index: number;
+  userMessage?: string;
+  /** Raw swipe versions (oldest first), including the version being re-rolled. */
+  swipes: string[];
+  /** Options aligned with swipes; null/undefined entries mean no stored options for that swipe. */
+  swipeOptions: Array<StoryOption[] | null>;
+  createdAt: number;
+}
+
 export interface StoryTurn {
   /** Imported player input not followed by an assistant message. */
   userOnly?: true;
@@ -173,6 +190,12 @@ export interface StoryTurn {
   /** Explicit message-variable replacement, including intentionally removed or empty data. */
   statDataReplaced?: boolean;
   options?: Array<{ label: string; category: string; text: string }>;
+  /** Alternate versions for this floor (raw source texts, oldest first). */
+  swipes?: string[];
+  /** Active index inside `swipes`; absent means the normal narrative fields are active. */
+  swipeId?: number;
+  /** Candidate options aligned with `swipes` (one entry per swipe; null when absent). */
+  swipeOptions?: Array<Array<{ label: string; category: string; text: string }> | null>;
   createdAt: string;
 }
 
@@ -283,6 +306,8 @@ export interface SessionRuntime {
   scopedVariables?: ScopedVariablesBuckets;
   state: LiveCharacterState;
   latestOptions: Array<{ label: string; category: string; text: string }>;
+  /** Snapshot captured right before a rollback so the regenerated floor can keep prior swipe versions. */
+  pendingSwipeArchive?: PendingSwipeArchive;
   /** Latest user input cached by PreInvocation in directorMode for the spawned subagent's SessionStart lorebook scan */
   pendingDirectorInput?: string;
   pendingDirectorInputAt?: number;
@@ -682,6 +707,8 @@ export interface TavernConfig {
   sensitiveWordFilter?: SensitiveWordFilterConfig;
   /** Optional random prefix calibration corpus injection configuration */
   promptPadding?: PromptPaddingConfig;
+  /** ComfyUI scene/CG image generation settings (parsed by src/core/scene-image.ts). */
+  imageGeneration?: Record<string, unknown>;
   /** External IM two-way bridge configuration (non-secret settings; secrets live in im-secrets.json) */
   imBridge?: ImBridgeConfig;
   /** Periodic character/worldbook background analyzer configuration (compatible with card-embedded RUBY configs) */

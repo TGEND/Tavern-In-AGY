@@ -143,6 +143,31 @@ describe('parseSillyTavernChatJsonl', () => {
     ]);
   });
 
+  it('imports swipe versions, selected swipe narrative, and swipe-aligned options', () => {
+    const lines = [
+      JSON.stringify({ is_user: true, mes: 'Continue.' }),
+      JSON.stringify({
+        is_user: false,
+        swipe_id: 1,
+        swipes: ['Old draft<memory_summary>Old summary.</memory_summary>', 'Selected reply.'],
+        mes: 'Selected reply.',
+        options: [{ type: 'action', text: 'Move on.' }],
+      }),
+    ];
+    const res = parseSillyTavernChatJsonl(lines.join('\n'));
+    expect(res.turns).toHaveLength(1);
+    const turn = res.turns[0];
+    expect(turn.narrative).toBe('Selected reply.');
+    expect(turn.memorySummary).toBeUndefined();
+    expect(turn.swipes).toEqual(['Old draft<memory_summary>Old summary.</memory_summary>', 'Selected reply.']);
+    expect(turn.swipeId).toBe(1);
+    expect(turn.options).toEqual([{ label: 'action', category: 'action', text: 'Move on.' }]);
+    expect(turn.swipeOptions).toEqual([
+      null,
+      [{ label: 'action', category: 'action', text: 'Move on.' }],
+    ]);
+  });
+
   it('persists imported turns cleanly via StoryLogStore.replaceTurns', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-st-import-'));
     try {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { ChatSlotSummary, MemoryPluginConfig, RegexScript, StoryTurn } from './types.js';
+import type { ChatSlotSummary, MemoryPluginConfig, RegexScript, StoryOption, StoryTurn } from './types.js';
 import { applyRegexScripts } from './regex-engine.js';
 import { renameWithRetry } from './storage.js';
 import { splitMvuNarrative } from './mvu-engine.js';
@@ -33,6 +33,84 @@ export function resolveStoryKey(cardId: string, slotId?: string): string {
   if (!slotId || slotId === 'default') return base;
   return `${base}__slot_${slotId}`;
 }
+
+/** Branch metadata recorded when a slot is forked from another slot at a specific turn. */
+export interface BranchInfo {
+  slotId: string;
+  parentSlotId: string;
+  parentStoryKey: string;
+  forkTurnId?: string;
+  forkTurnIndex?: number;
+  label: string;
+  createdAt: string;
+}
+
+export interface ForkSlotInput {
+  cardId: string;
+  fromSlotId?: string;
+  turnId: string;
+  label?: string;
+}
+
+export interface ForkSlotResult {
+  slotId: string;
+  storyKey: string;
+  label: string;
+  turnCount: number;
+  forkTurnIndex: number;
+  branch: BranchInfo;
+}
+
+/** Normalized swipe versions of a turn. Existing `swipes` win; otherwise fall back to the active raw text. */
+export function getTurnSwipeVersions(turn: StoryTurn): string[] {
+  if (Array.isArray(turn.swipes) && turn.swipes.length > 0) return [...turn.swipes];
+  return [turn.displayNarrative ?? turn.narrative ?? ''];
+}
+
+/**
+ * Captures a turn's complete swipe state, guaranteeing that the currently active raw
+ * version is present and that options are aligned with the versions array.
+ */
+export function normalizeTurnSwipeState(turn: StoryTurn): {
+  swipes: string[];
+  swipeId: number;
+  swipeOptions: Array<StoryOption[] | null>;
+} {
+  const currentRaw = turn.displayNarrative ?? turn.narrative ?? '';
+  const swipes = getTurnSwipeVersions(turn);
+  const hasRawSwipes = Array.isArray(turn.swipes) && turn.swipes.length > 0;
+  let swipeId =
+    typeof turn.swipeId === 'number' && Number.isInteger(turn.swipeId) ? turn.swipeId : -1;
+  const valid = swipeId >= 0 && swipeId < swipes.length;
+  if (!valid) {
+    const existingIndex = swipes.indexOf(currentRaw);
+    if (existingIndex >= 0) {
+      swipeId = existingIndex;
+    } else if (hasRawSwipes) {
+      swipes.push(currentRaw);
+      swipeId = swipes.length - 1;
+    } else {
+      swipeId = 0;
+      swipes[0] = currentRaw;
+    }
+  }
+  const swipeOptions = swipes.map((_, index) => {
+    if (index === swipeId) {
+      return Array.isArray(turn.options) ? turn.options.map((o) => ({ ...o })) : null;
+    }
+    const entry = Array.isArray(turn.swipeOptions) ? turn.swipeOptions[index] : undefined;
+    return Array.isArray(entry) ? entry.map((o) => ({ ...o })) : null;
+  });
+  return { swipes, swipeId, swipeOptions };
+}
+
+interface BranchBook {
+  version: number;
+  cards: Record<string, BranchInfo[]>;
+}
+
+const BRANCH_METADATA_FILENAME = 'branches.json';
+const SLOT_STORY_KEY_MARKER = '__slot_';
 
 export function estimateContextTokens(text: string): number {
   if (!text) return 0;
@@ -178,6 +256,145 @@ export class StoryLogStore {
     if (fs.existsSync(p)) {
       fs.unlinkSync(p);
     }
+    // Branch metadata lives in stories/branches.json; drop it when the slot is deleted
+    // through the legacy storyKey-only API (the MCP delete tool uses this path too).
+    const markerIndex = storyKey.lastIndexOf(SLOT_STORY_KEY_MARKER);
+    if (markerIndex > 0) {
+      const cardId = storyKey.slice(0, markerIndex);
+      const slotId = storyKey.slice(markerIndex + SLOT_STORY_KEY_MARKER.length);
+      if (slotId) this.deleteSlotBranch(cardId, slotId);
+    }
+  }
+
+  // --- Branch metadata (`<dataDir>/stories/branches.json`) ---
+
+  private branchMetadataPath(): string {
+    return path.join(this.storiesDir, BRANCH_METADATA_FILENAME);
+  }
+
+  private readBranchBook(): BranchBook {
+    try {
+      const p = this.branchMetadataPath();
+      if (!fs.existsSync(p)) return { version: 1, cards: {} };
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8')) as Partial<BranchBook> | null;
+      const cards: Record<string, BranchInfo[]> = {};
+      if (parsed && typeof parsed === 'object' && parsed.cards && typeof parsed.cards === 'object') {
+        for (const [cardId, list] of Object.entries(parsed.cards)) {
+          if (!Array.isArray(list)) continue;
+          cards[cardId] = list.filter(
+            (item): item is BranchInfo =>
+              Boolean(item) && typeof item === 'object' && typeof (item as BranchInfo).slotId === 'string',
+          );
+        }
+      }
+      return { version: 1, cards };
+    } catch {
+      return { version: 1, cards: {} };
+    }
+  }
+
+  private writeBranchBook(book: BranchBook): void {
+    const p = this.branchMetadataPath();
+    const nonce = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
+    const tmp = `${p}.${nonce}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(book, null, 2), 'utf8');
+    renameWithRetry(tmp, p);
+  }
+
+  /** Branch records for a card (raw cardId keys, not sanitized filenames). */
+  listSlotBranches(cardId: string): BranchInfo[] {
+    const key = cardId || 'default';
+    return (this.readBranchBook().cards[key] ?? []).map((b) => ({ ...b }));
+  }
+
+  /** Insert or update (by slotId) a branch record. */
+  saveSlotBranch(cardId: string, branch: BranchInfo): BranchInfo {
+    const key = cardId || 'default';
+    const book = this.readBranchBook();
+    const list = [...(book.cards[key] ?? [])];
+    const copy = { ...branch };
+    const idx = list.findIndex((b) => b.slotId === branch.slotId);
+    if (idx >= 0) list[idx] = copy;
+    else list.push(copy);
+    book.cards[key] = list;
+    this.writeBranchBook(book);
+    return { ...copy };
+  }
+
+  /** Remove a branch record; returns true when a record was removed. */
+  deleteSlotBranch(cardId: string, slotId: string): boolean {
+    const key = cardId || 'default';
+    const book = this.readBranchBook();
+    const list = book.cards[key] ?? [];
+    const next = list.filter((b) => b.slotId !== slotId);
+    if (next.length === list.length) return false;
+    if (next.length === 0) delete book.cards[key];
+    else book.cards[key] = next;
+    this.writeBranchBook(book);
+    return true;
+  }
+
+  private generateBranchSlotId(cardId: string, book: BranchBook): string {
+    const taken = new Set((book.cards[cardId] ?? []).map((b) => b.slotId));
+    const base = `fork-${Date.now()}`;
+    let candidate = base;
+    let suffix = 1;
+    while (
+      taken.has(candidate) ||
+      fs.existsSync(this.filePath(resolveStoryKey(cardId, candidate)))
+    ) {
+      candidate = `${base}-${suffix}`;
+      suffix += 1;
+    }
+    return candidate;
+  }
+
+  /**
+   * Forks a slot: copies every turn from the start of the source slot through `turnId`
+   * (inclusive) into a brand-new slot, preserving turnIds/statData/swipes/options and
+   * reindexing from 1. The new slot's last turn is the fork turn itself, so the new
+   * story line can continue from that floor with its full preceding context.
+   * The source slot is never modified, and an existing slot file is never overwritten.
+   */
+  forkSlotAtTurn(input: ForkSlotInput): ForkSlotResult {
+    const cardId = input.cardId || 'default';
+    const parentSlotId = input.fromSlotId || 'default';
+    const parentStoryKey = resolveStoryKey(cardId, parentSlotId);
+    const sourceTurns = this.readTurns(parentStoryKey);
+    const forkIndex = sourceTurns.findIndex((t) => t.turnId === input.turnId);
+    if (forkIndex === -1) {
+      throw new Error(`Turn not found for fork: ${input.turnId}`);
+    }
+    const forkTurn = sourceTurns[forkIndex];
+    const forkTurnIndex = forkTurn.index;
+    const copiedTurns = sourceTurns.slice(0, forkIndex + 1).map((turn, i) => ({
+      ...(JSON.parse(JSON.stringify(turn)) as StoryTurn),
+      index: i + 1,
+    }));
+    const book = this.readBranchBook();
+    const slotId = this.generateBranchSlotId(cardId, book);
+    const storyKey = resolveStoryKey(cardId, slotId);
+    this.replaceTurns(storyKey, copiedTurns);
+    const label = input.label?.trim() || `分支 · 第 ${forkTurnIndex} 楼`;
+    const branch: BranchInfo = {
+      slotId,
+      parentSlotId,
+      parentStoryKey,
+      forkTurnId: forkTurn.turnId,
+      forkTurnIndex,
+      label,
+      createdAt: new Date().toISOString(),
+    };
+    book.cards[cardId] = [...(book.cards[cardId] ?? []), branch];
+    this.writeBranchBook(book);
+    return {
+      slotId,
+      storyKey,
+      label,
+      turnCount: copiedTurns.length,
+      forkTurnIndex,
+      branch,
+    };
   }
 
   readTurns(storyKey: string): StoryTurn[] {
@@ -302,6 +519,40 @@ export class StoryLogStore {
       }
       this.rewrite(storyKey, turns);
     }
+    return turns;
+  }
+
+  /**
+   * Switches the active swipe of a turn. Invalid turnId/swipeId leave the log untouched.
+   * The selected raw version is re-split into narrative/displayNarrative (MVU blocks removed
+   * from narrative, raw kept for display), and options follow swipeOptions[swipeId] when aligned.
+   */
+  switchTurnSwipe(storyKey: string, turnId: string, swipeId: number): StoryTurn[] {
+    const turns = this.readTurns(storyKey);
+    const target = turns.find((t) => t.turnId === turnId);
+    if (!target) return turns;
+    const versions = getTurnSwipeVersions(target);
+    if (!Number.isInteger(swipeId) || swipeId < 0 || swipeId >= versions.length) return turns;
+
+    const raw = versions[swipeId];
+    const { cleanedText, displayText } = splitMvuNarrative(raw);
+    const text = storyTurnText(displayText === undefined ? raw : cleanedText, displayText);
+    target.narrative = text.narrative;
+    if (text.displayNarrative === undefined) delete target.displayNarrative;
+    else target.displayNarrative = text.displayNarrative;
+    if (text.memorySummary) target.memorySummary = text.memorySummary;
+    else delete target.memorySummary;
+    target.swipes = versions;
+    target.swipeId = swipeId;
+    if (Array.isArray(target.swipeOptions)) {
+      const entry = target.swipeOptions[swipeId];
+      if (Array.isArray(entry) && entry.length > 0) {
+        target.options = entry.map((o) => ({ ...o }));
+      } else {
+        delete target.options;
+      }
+    }
+    this.rewrite(storyKey, turns);
     return turns;
   }
 

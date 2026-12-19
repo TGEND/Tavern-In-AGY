@@ -469,7 +469,7 @@ describe('MCP App compatibility through the registered tools and resource', () =
     return result.structuredContent as Record<string, any>;
   }
 
-  it('exposes only 7 MCP tools (6 public + unified story_app_call) and rejects unknown app actions', async () => {
+  it('exposes only 8 MCP tools (7 public + unified story_app_call) and rejects unknown app actions', async () => {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name).sort();
     expect(names).toEqual([
@@ -477,6 +477,7 @@ describe('MCP App compatibility through the registered tools and resource', () =
       'story_commit_turn',
       'story_get_state',
       'story_open_panel',
+      'story_replace_options',
       'story_save_snapshot',
       'story_search_lorebook',
       'story_update_state',

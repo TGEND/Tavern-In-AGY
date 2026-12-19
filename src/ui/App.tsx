@@ -45,6 +45,9 @@ import { createContextEventSource, createFunctionToolRegistry, ST_EVENT_TYPES } 
 import { countStoryFloors, resolveMemoryPluginConfig, splitTurnsByRecentFloors } from '../core/memory-engine';
 import { MvuTreeView } from './MvuTreeView';
 import { TavernStatusSidebar } from './TavernStatusSidebar';
+import { SceneImagePanel } from './SceneImagePanel';
+import { SceneImageSettings } from './SceneImageSettings';
+import { BranchTreePanel, ForkTurnButton, SwipeSwitcher } from './SwipeBranchControls';
 import { TavernFrontendHost, type CardFrontendPayload } from './TavernFrontendHost';
 import { MvuZodRuntimeHost, type MvuZodRuntimeHandle } from './MvuZodRuntimeHost';
 import { FloorRenderer } from './FloorRenderer';
@@ -210,6 +213,9 @@ interface StoryTurnItem {
   displayNarrative?: string;
   memorySummary?: string;
   options?: WaveOption[];
+  swipes?: string[];
+  swipeId?: number;
+  swipeOptions?: Array<WaveOption[] | null>;
   statsSnapshot?: {
     location?: string;
     mood?: string;
@@ -225,6 +231,16 @@ interface ChatSlotSummary {
   label: string;
   turnCount: number;
   updatedAt: string;
+}
+
+interface BranchInfoItem {
+  slotId: string;
+  parentSlotId: string;
+  parentStoryKey: string;
+  forkTurnId?: string;
+  forkTurnIndex?: number;
+  label: string;
+  createdAt: string;
 }
 
 interface HistoryPage {
@@ -284,6 +300,7 @@ interface BootstrapData {
   storyTurns: StoryTurnItem[];
   chatSlots?: ChatSlotSummary[];
   activeChatSlot?: string;
+  slotBranches?: BranchInfoItem[];
   storyRevision?: string;
   globalRegexScripts?: RegexSummary[];
   globalRegexRevision?: string;
@@ -442,6 +459,9 @@ export function AppView() {
     open: false,
     picked: [],
   });
+  const [candidateRegenerating, setCandidateRegenerating] = useState(false);
+  const [branchPanelOpen, setBranchPanelOpen] = useState(false);
+  const [swipeSwitchingId, setSwipeSwitchingId] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const sendingRef = useRef<boolean>(false);
   const pendingBaseLastTurnIdRef = useRef<string | null>(null);
@@ -825,6 +845,40 @@ export function AppView() {
       window.clearTimeout(timer);
     };
   }, [imRelayActive]);
+
+  async function callActionForPanel(action: string, params?: Record<string, unknown>) {
+    const app = appRef.current;
+    if (!app) {
+      return { isError: true, error: '酒馆面板尚未连接' };
+    }
+    return callAppTool(
+      app,
+      action,
+      params,
+      action === 'story_app_generate_scene_image' ? { timeout: 600_000 } : undefined,
+    );
+  }
+
+  async function switchTurnSwipe(turnId: string, swipeId: number) {
+    if (swipeSwitchingId || pendingSend || sendingRef.current) return;
+    setSwipeSwitchingId(turnId);
+    try {
+      const ok = await callTool('story_app_switch_turn_swipe', { turnId, swipeId });
+      if (ok) setStatusMsg(`已切换到第 ${swipeId + 1} 版`);
+    } finally {
+      setSwipeSwitchingId(null);
+    }
+  }
+
+  async function forkTurnToNewSlot(turn: StoryTurnItem) {
+    if (rollingBack || pendingSend || sendingRef.current) return;
+    setStatusMsg(`正在从第 #${turn.index} 楼创建分支…`);
+    const ok = await callTool('story_app_fork_slot', { turnId: turn.turnId });
+    if (ok) {
+      setBranchPanelOpen(true);
+      setStatusMsg(`已从第 #${turn.index} 楼分支到新存档；继续发送即可沿新分支续写`);
+    }
+  }
 
   async function callTool(
     name: string, args: Record<string, unknown>, options?: { throwOnError?: boolean },
@@ -2292,7 +2346,52 @@ export function AppView() {
     .join('|')}`;
   const currentCandidateUi = candidateUi.key === latestOptionsKey
     ? candidateUi
-    : { key: latestOptionsKey, open: false, picked: [] }; 
+    : { key: latestOptionsKey, open: false, picked: [] };
+
+  async function requestCandidateRegeneration() {
+    if (candidateRegenerating || pendingSend || sendingRef.current) return;
+    const app = appRef.current;
+    if (!app || !canMessage) {
+      setStatusMsg('当前未连接可发送的主对话。请回到原对话，在输入框发送 /rp options 重新生成候选项。');
+      return;
+    }
+    setCandidateRegenerating(true);
+    setStatusMsg('正在请导演重新生成候选项…（只更新选项，不推进正文）');
+    try {
+      const delivery = await app.sendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: '/rp options' }],
+      });
+      if (delivery?.isError) throw new Error('主对话未接收 /rp options 命令');
+      const previousKey = latestOptionsKey;
+      const startedAt = Date.now();
+      let updated = false;
+      while (Date.now() - startedAt < 120_000) {
+        await new Promise(resolve => window.setTimeout(resolve, 2500));
+        const res = await callAppTool(app, 'story_app_bootstrap', {});
+        const sc = res?.structuredContent as BootstrapData | undefined;
+        if (!sc?.config) continue;
+        const turns = sc.storyTurns ?? [];
+        const latest = turns[turns.length - 1];
+        const opts: WaveOption[] = latest?.options?.length ? latest.options : (sc.latestOptions ?? []);
+        const key = `${latest?.turnId ?? ''}|${opts.map(option => `${option.category ?? ''}:${option.text}`).join('|')}`;
+        if (key !== previousKey) {
+          setData(sc);
+          setCandidateUi({ key, open: true, picked: [] });
+          setStatusMsg(`候选项已重新生成（${opts.length} 个）`);
+          updated = true;
+          break;
+        }
+      }
+      if (!updated) {
+        setStatusMsg('重新生成候选项超时：主对话可能仍在处理，稍后点右上角「刷新」查看结果。');
+      }
+    } catch (err) {
+      setStatusMsg(`重新生成候选项失败: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCandidateRegenerating(false);
+    }
+  }
   const pickOption = (text: string) => {
     composerTextRef.current = text;
     setComposerText(text);
@@ -2844,6 +2943,14 @@ export function AppView() {
                         #{t.index} · {activeCard?.name ?? '角色'}
                         {t.statsSnapshot?.location ? ` · ${t.statsSnapshot.location}` : ''}
                       </span>
+                      {(t.swipes?.length ?? 0) > 1 && (
+                        <SwipeSwitcher
+                          count={t.swipes!.length}
+                          current={t.swipeId ?? 0}
+                          disabled={Boolean(pendingSend) || swipeSwitchingId === t.turnId}
+                          onSwitch={(index) => void switchTurnSwipe(t.turnId, index)}
+                        />
+                      )}
                       <div className="floor-actions floor-actions-visible">
                         {!isEditing ? (
                           <button
@@ -2890,6 +2997,10 @@ export function AppView() {
                             </button>
                           </>
                         )}
+                        <ForkTurnButton
+                          disabled={rollingBack || Boolean(pendingSend)}
+                          onFork={() => void forkTurnToNewSlot(t)}
+                        />
                         <button
                           className="btn btn-xs"
                           onClick={async () => {
@@ -3042,18 +3153,46 @@ export function AppView() {
                 <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{generationReceipt.excerpt || '没有可显示的模型回复正文。'}</div>
               </details>
             )}
+            {branchPanelOpen && (
+              <BranchTreePanel
+                branches={(data.slotBranches ?? []) as BranchInfoItem[]}
+                activeSlot={data.activeChatSlot}
+                onSwitchSlot={(slotId) => {
+                  void callTool('story_app_switch_chat_slot', { slotId }).then(ok => {
+                    if (ok) setStatusMsg('已切换到所选分支存档');
+                  });
+                }}
+                onDeleteBranch={(slotId) => {
+                  void callTool('story_app_delete_branch_slot', { slotId }).then(ok => {
+                    if (ok) setStatusMsg('已删除分支存档');
+                  });
+                }}
+                onClose={() => setBranchPanelOpen(false)}
+              />
+            )}
             {latestQuickOptions.length > 0 && (
               <div className={`candidate-panel${currentCandidateUi.open ? ' is-open' : ''}`} aria-label="接下来的行动">
-                <button
-                  type="button"
-                  className="candidate-head"
-                  aria-expanded={currentCandidateUi.open}
-                  onClick={() => setCandidateUi({ ...currentCandidateUi, open: !currentCandidateUi.open })}
-                >
-                  <span className="candidate-head-title">接下来的行动</span>
-                  <span className="candidate-head-count">{latestQuickOptions.length} 个</span>
-                  <span className="candidate-head-chevron" aria-hidden="true">{currentCandidateUi.open ? '⌃' : '⌄'}</span>
-                </button>
+                <div className="candidate-head">
+                  <button
+                    type="button"
+                    className="candidate-head-toggle"
+                    aria-expanded={currentCandidateUi.open}
+                    onClick={() => setCandidateUi({ ...currentCandidateUi, open: !currentCandidateUi.open })}
+                  >
+                    <span className="candidate-head-title">接下来的行动</span>
+                    <span className="candidate-head-count">{latestQuickOptions.length} 个</span>
+                    <span className="candidate-head-chevron" aria-hidden="true">{currentCandidateUi.open ? '⌃' : '⌄'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="candidate-regen-btn"
+                    disabled={candidateRegenerating || Boolean(pendingSend) || !canMessage}
+                    title={canMessage ? '通过主对话重新生成候选项，不推进正文' : '需在已绑定主对话的酒馆侧栏中使用'}
+                    onClick={() => void requestCandidateRegeneration()}
+                  >
+                    {candidateRegenerating ? '生成中…' : '↻ 重新生成'}
+                  </button>
+                </div>
                 {currentCandidateUi.open && (
                   <div className="candidate-body" role="list">
                     {latestQuickOptions.map((option, optionIndex) => {
@@ -3173,6 +3312,16 @@ export function AppView() {
                   </button>
                 )}
                 {activeCard && (
+                  <button
+                    className="btn composer-tool-btn"
+                    disabled={Boolean(pendingSend)}
+                    onClick={() => setBranchPanelOpen(open => !open)}
+                    title="查看存档与分支树；从任意楼创建新分支"
+                  >
+                    ⑂ 分支树
+                  </button>
+                )}
+                {activeCard && (
                   <label
                     className={`btn composer-tool-btn${pendingSend ? ' is-disabled' : ''}`}
                     title="导入 SillyTavern 导出的 .jsonl 聊天记录（当前存档非空时自动创建新存档，绝不覆盖旧记录）"
@@ -3256,6 +3405,14 @@ export function AppView() {
               storyTurns={turnsWithCachedStat}
               worldbookNames={frontend?.worldbookNames}
               charWorldbookName={activeCard?.charWorldbookName || frontend?.charWorldbookName}
+              scenePanel={(
+                <SceneImagePanel
+                  callAction={callActionForPanel}
+                  turnId={latestNarrativeTurn?.turnId}
+                  promptSeed={latestNarrativeTurn?.narrative?.slice(-1200)}
+                  disabled={Boolean(pendingSend)}
+                />
+              )}
             />
           )}
         </div>
@@ -4729,6 +4886,13 @@ export function AppView() {
                   }
                 />
               </div>
+
+              {tab === 'settings' && (
+                <SceneImageSettings
+                  config={(data.config.imageGeneration ?? {}) as Record<string, unknown>}
+                  onSave={(next) => callTool('story_app_update_config', { imageGeneration: next })}
+                />
+              )}
 
               <div className="card-box">
                 <strong>剧情渲染与世界书设置</strong>

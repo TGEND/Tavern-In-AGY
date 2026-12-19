@@ -1509,7 +1509,15 @@ body {
 }
 
 .candidate-head {
-  width: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding-right: 5px;
+}
+
+.candidate-head-toggle {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1520,10 +1528,35 @@ body {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  border-radius: 4px;
 }
 
-.candidate-head:hover {
+.candidate-head-toggle:hover {
   background: var(--ink-accent-soft);
+}
+
+.candidate-regen-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 3px 8px;
+  border: 1px solid var(--ink-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.candidate-regen-btn:hover:not(:disabled) {
+  color: var(--ink-text-bright);
+  border-color: var(--ink-accent);
+  background: var(--ink-accent-soft);
+}
+
+.candidate-regen-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .candidate-head-title {
@@ -1626,4 +1659,225 @@ body {
   .play-status-sidebar {
     display: none;
   }
+}
+
+/* --- Sidebar mode tabs (status / scene images) --- */
+.play-status-mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.play-status-mode-tab {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-text-muted);
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.play-status-mode-tab:hover {
+  color: var(--ink-text-bright);
+  background: var(--ink-accent-soft);
+}
+
+.play-status-mode-tab.active {
+  color: var(--ink-text-bright);
+  background: var(--ink-accent-soft);
+  font-weight: 600;
+}
+
+.play-status-scene-body {
+  padding: 0;
+  overflow-y: auto;
+}
+
+/* --- Swipe swatches on a story floor --- */
+.tg-swipe-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-text-muted);
+}
+
+.tg-swipe-btn {
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid var(--ink-border);
+  border-radius: 4px;
+  background: var(--ink-surface-2);
+  color: var(--ink-text);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tg-swipe-btn:hover:not(:disabled) {
+  border-color: var(--ink-accent);
+  color: var(--ink-text-bright);
+}
+
+.tg-swipe-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tg-swipe-count {
+  min-width: 28px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Branch tree panel (composer overlay) --- */
+.tg-branch-panel {
+  border: 1px solid var(--ink-border);
+  border-radius: 6px;
+  background: var(--ink-surface);
+  color: var(--ink-text);
+  overflow: hidden;
+  font-size: 12px;
+  max-height: 260px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tg-branch-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--ink-header);
+  border-bottom: 1px solid var(--ink-border);
+}
+
+.tg-branch-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  color: var(--ink-text-bright);
+  cursor: pointer;
+  font: inherit;
+}
+
+.tg-branch-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ink-accent-soft);
+  color: var(--ink-accent);
+  font-size: 10px;
+}
+
+.tg-branch-close {
+  border: 0;
+  background: none;
+  color: var(--ink-text-muted);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.tg-branch-close:hover {
+  color: var(--ink-text-bright);
+}
+
+.tg-branch-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+}
+
+.tg-branch-item {
+  padding-right: 8px;
+}
+
+.tg-branch-item-active {
+  background: var(--ink-accent-soft);
+}
+
+.tg-branch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.tg-branch-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tg-branch-label {
+  font-weight: 600;
+  color: var(--ink-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tg-branch-sub {
+  color: var(--ink-text-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tg-branch-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.tg-branch-switch,
+.tg-branch-delete,
+.tg-branch-fork-btn {
+  border: 1px solid var(--ink-border);
+  background: var(--ink-surface-2);
+  color: var(--ink-text);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tg-branch-switch:hover:not(:disabled),
+.tg-branch-fork-btn:hover:not(:disabled) {
+  border-color: var(--ink-accent);
+  color: var(--ink-text-bright);
+}
+
+.tg-branch-switch:disabled,
+.tg-branch-delete:disabled,
+.tg-branch-fork-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tg-branch-delete {
+  color: #e0988f;
+}
+
+.tg-branch-empty {
+  padding: 10px;
+  color: var(--ink-text-muted);
+  font-size: 12px;
+}
+
+.tg-branch-fork-btn {
+  padding: 2px 6px;
+  font-size: 11px;
 }

@@ -34,6 +34,21 @@ import { createEmptyChatAnalysisLorebook } from '../core/analyzer-engine.js';
 import { commitStoryTurn } from './commit-turn.js';
 import { proxyChatApi } from './external-api-proxy.js';
 import {
+  captureReplayArchive,
+  deleteBranchSlot,
+  forkSlotAtTurn,
+  listSlotBranches,
+  switchStorySwipe,
+} from './swipe-branch-actions.js';
+import { REGENERATE_OPTIONS_TOOL_NAME, applyRegeneratedOptions } from './candidate-regeneration.js';
+import {
+  SCENE_IMAGE_ACTION_NAMES,
+  deleteSceneImage,
+  generateSceneImage,
+  getSceneImage,
+  listSceneImages,
+} from './scene-image-actions.js';
+import {
   buildSanitizedImBridgeStatus,
   dispatchImTurnOutput,
   ImRelayManager,
@@ -602,6 +617,7 @@ function buildBootstrapPayload(opts?: { omitAvatars?: boolean; slimForPanelOpen?
       mvuCommands && slimTurn.turnId === storyTurns.at(-1)?.turnId ? { ...slimTurn, mvuCommands } : slimTurn),
     chatSlots,
     activeChatSlot,
+    slotBranches: config.activeCardId ? storyLog.listSlotBranches(config.activeCardId) : [],
     storyRevision: observedStory?.key === storyKey ? observedStory.revision : undefined,
     chatVariables: opts?.slimForPanelOpen
       ? undefined
@@ -1093,6 +1109,33 @@ server.registerTool(
     return {
       content: [{ type: 'text', text: `Saved snapshot "${snap.title}" (${snap.id}).` }],
       structuredContent: { snapshot: snap },
+    };
+  },
+);
+
+server.registerTool(
+  REGENERATE_OPTIONS_TOOL_NAME,
+  {
+    title: 'Replace Candidate Options',
+    description:
+      'Replace the candidate action list of a story floor after regenerating choices (model-visible; used by /rp options).',
+    inputSchema: {
+      turnId: z.string().optional(),
+      options: z.array(z.unknown()).max(32),
+    },
+  },
+  ({ turnId, options }) => {
+    const res = applyRegeneratedOptions(storage, { turnId, options });
+    if (!res.ok) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: res.error }],
+        structuredContent: { ok: false, error: res.error },
+      };
+    }
+    return {
+      content: [{ type: 'text', text: `已更新 ${res.count} 个候选项` }],
+      structuredContent: res,
     };
   },
 );
@@ -2984,6 +3027,7 @@ registerAppAction(
           customIgnoreInstruction: z.string().max(2_000).optional(),
         })
         .optional(),
+      imageGeneration: z.record(z.string(), z.unknown()).optional(),
     },
     _meta: APP_ONLY_META,
   },
@@ -3230,6 +3274,14 @@ registerAppAction(
   },
 );
 
+function clearPendingSwipeArchive(): void {
+  const shared = storage.getSession(DEFAULT_SESSION_ID);
+  if (shared.pendingSwipeArchive) {
+    shared.pendingSwipeArchive = undefined;
+    storage.saveSession(shared);
+  }
+}
+
 registerAppAction(
   'story_app_new_chat_slot',
   {
@@ -3255,6 +3307,7 @@ registerAppAction(
       },
     });
     syncSessionToStoryKey(next, storyKey);
+    clearPendingSwipeArchive();
     return {
       content: [{ type: 'text', text: `created new playthrough slot ${slotId}` }],
       structuredContent: buildBootstrapPayload(),
@@ -3387,6 +3440,7 @@ registerAppAction(
       },
     });
     syncSessionToStoryKey(next, getActiveStoryKey(next));
+    clearPendingSwipeArchive();
     return {
       content: [{ type: 'text', text: `switched to slot ${target}` }],
       structuredContent: buildBootstrapPayload(),
@@ -3751,6 +3805,7 @@ registerAppAction(
   async ({ turnId, inclusive }) => {
     const config = storage.getConfig();
     const storyKey = getActiveStoryKey(config);
+    if (!inclusive) captureReplayArchive(storage, storyLog, turnId);
     storyLog.rollbackToTurn(storyKey, turnId, inclusive);
     const remainingAfterRollback = storyLog.readTurns(storyKey);
     const activeCardForRollback = config.activeCardId ? storage.getCard(config.activeCardId) : null;
@@ -3778,6 +3833,206 @@ registerAppAction(
       structuredContent: buildBootstrapPayload(),
     };
   },
+);
+
+registerAppAction(
+  'story_app_switch_turn_swipe',
+  {
+    title: 'Switch Story Turn Swipe',
+    description: 'Switch the active alternate version (swipe) of a story floor.',
+    inputSchema: {
+      turnId: z.string(),
+      swipeId: z.number().int().min(0),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ turnId, swipeId }) => {
+    const config = storage.getConfig();
+    const turns = switchStorySwipe(storage, storyLog, { turnId, swipeId });
+    const target = turns.find(t => t.turnId === turnId);
+    if (!target || (target.swipeId ?? 0) !== swipeId) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: '无法切换到该版本（楼层或版本序号不存在）' }],
+        structuredContent: { ok: false, error: 'invalid swipe index' },
+      };
+    }
+    syncSessionToStoryKey(config, getActiveStoryKey(config));
+    return {
+      content: [{ type: 'text', text: `已切换到第 ${swipeId + 1}/${Math.max(1, target.swipes?.length ?? 1)} 版` }],
+      structuredContent: { ...buildBootstrapPayload(), switchedSwipe: { turnId, swipeId } },
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_fork_slot',
+  {
+    title: 'Fork Story Branch Slot',
+    description: 'Create a new chat slot containing floors up to the chosen turn (inclusive) and switch to it for branching.',
+    inputSchema: {
+      turnId: z.string(),
+      label: z.string().max(120).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ turnId, label }) => {
+    const result = forkSlotAtTurn(storage, storyLog, { turnId, label });
+    syncSessionToStoryKey(storage.getConfig(), result.storyKey);
+    const shared = storage.getSession(DEFAULT_SESSION_ID);
+    shared.pendingSwipeArchive = undefined;
+    storage.saveSession(shared);
+    return {
+      content: [{ type: 'text', text: `已从第 ${result.forkTurnIndex} 楼分支到新存档 ${result.slotId}` }],
+      structuredContent: {
+        ...buildBootstrapPayload(),
+        forkedSlotId: result.slotId,
+        forkResult: result,
+      },
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_list_slot_branches',
+  {
+    title: 'List Story Branch Slots',
+    description: 'List branch metadata for the active card (or an explicit cardId).',
+    inputSchema: { cardId: z.string().optional() },
+    _meta: APP_ONLY_META,
+  },
+  async ({ cardId }) => {
+    const branches = listSlotBranches(storage, cardId);
+    return {
+      content: [],
+      structuredContent: { branches },
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_delete_branch_slot',
+  {
+    title: 'Delete Story Branch Slot',
+    description: 'Delete a non-active branch chat slot and its branch metadata.',
+    inputSchema: {
+      slotId: z.string(),
+      cardId: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ slotId, cardId }) => {
+    const deleted = deleteBranchSlot(storage, storyLog, slotId, cardId);
+    if (!deleted) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: '仅可删除非当前存档的分支，且默认存档不可删除。' }],
+        structuredContent: { ok: false, deleted: false },
+      };
+    }
+    return {
+      content: [{ type: 'text', text: '已删除分支存档' }],
+      structuredContent: { ...buildBootstrapPayload(), deletedSlotId: slotId },
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_replace_options',
+  {
+    title: 'Replace Story Candidate Options',
+    description: 'Replace candidate options of a story floor (used by manual option regeneration).',
+    inputSchema: {
+      turnId: z.string().optional(),
+      options: z.array(z.unknown()).max(32),
+    },
+    _meta: APP_ONLY_META,
+  },
+  ({ turnId, options }) => {
+    const res = applyRegeneratedOptions(storage, { turnId, options });
+    if (!res.ok) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: res.error }],
+        structuredContent: { ok: false, error: res.error },
+      };
+    }
+    return {
+      content: [{ type: 'text', text: `已更新 ${res.count} 个候选项` }],
+      structuredContent: { ...buildBootstrapPayload(), replacedOptions: res },
+    };
+  },
+);
+
+function toSceneImageActionResult(result: object, okText: string): AppActionResult {
+  const record = result as unknown as Record<string, unknown>;
+  if (typeof record.error === 'string') {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: record.error }],
+      structuredContent: { ...record },
+    };
+  }
+  return {
+    content: [{ type: 'text', text: okText }],
+    structuredContent: { ...record },
+  };
+}
+
+registerAppAction(
+  SCENE_IMAGE_ACTION_NAMES.generate,
+  {
+    title: 'Generate Scene Image',
+    description: 'Generate a scene/CG image with the configured local ComfyUI workflow.',
+    inputSchema: {
+      turnId: z.string().optional(),
+      prompt: z.string().optional(),
+      negativePrompt: z.string().optional(),
+      seed: z.number().optional(),
+      width: z.number().optional(),
+      height: z.number().optional(),
+      steps: z.number().optional(),
+      cfg: z.number().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => toSceneImageActionResult(await generateSceneImage(storage, args), '场景图已生成'),
+);
+
+registerAppAction(
+  SCENE_IMAGE_ACTION_NAMES.list,
+  {
+    title: 'List Scene Images',
+    description: 'List generated scene/CG images for the active story or a specific turn.',
+    inputSchema: {
+      turnId: z.string().optional(),
+      limit: z.number().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => toSceneImageActionResult(await listSceneImages(storage, args), 'ok'),
+);
+
+registerAppAction(
+  SCENE_IMAGE_ACTION_NAMES.get,
+  {
+    title: 'Get Scene Image',
+    description: 'Read a generated scene/CG image as a data URL.',
+    inputSchema: { id: z.string().optional() },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => toSceneImageActionResult(await getSceneImage(storage, args), 'ok'),
+);
+
+registerAppAction(
+  SCENE_IMAGE_ACTION_NAMES.delete,
+  {
+    title: 'Delete Scene Image',
+    description: 'Delete a generated scene/CG image from the local gallery.',
+    inputSchema: { id: z.string().optional() },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => toSceneImageActionResult(await deleteSceneImage(storage, args), '场景图已删除'),
 );
 
 registerAppAction(

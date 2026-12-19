@@ -156,6 +156,36 @@ export async function commitStoryTurn(
   const turnSource = session.lastTurnSource ?? 'chat';
   const turnImTarget = session.lastTurnImTarget;
   const text = storyTurnText(mvuRes.cleanedText, mvuRes.displayText);
+
+  // Re-roll support: when the floor being (re)written matches a pending swipe archive
+  // (same resulting index + same user message), keep all prior swipe versions.
+  const pendingArchive = session.pendingSwipeArchive;
+  let swipeMerge: Pick<StoryTurn, 'swipes' | 'swipeId' | 'swipeOptions'> | undefined;
+  if (pendingArchive) {
+    const nextTurnIndex = storyLog.readTurns(storyKey).length + 1;
+    const archiveMessage = (pendingArchive.userMessage ?? '').trim();
+    const currentMessage = (resolvedUserMessage ?? '').trim();
+    if (
+      pendingArchive.index === nextTurnIndex &&
+      archiveMessage === currentMessage &&
+      Array.isArray(pendingArchive.swipes) &&
+      pendingArchive.swipes.length > 0
+    ) {
+      const priorSwipes = [...pendingArchive.swipes];
+      const alignedPriorOptions = priorSwipes.map((_, index) =>
+        Array.isArray(pendingArchive.swipeOptions?.[index])
+          ? pendingArchive.swipeOptions[index]
+          : null,
+      );
+      const mergedSwipes = [...priorSwipes, healedNarrativeInput];
+      swipeMerge = {
+        swipes: mergedSwipes,
+        swipeOptions: [...alignedPriorOptions, normalizedOptions],
+        swipeId: mergedSwipes.length - 1,
+      };
+    }
+  }
+
   const turn = storyLog.appendTurn(storyKey, {
     userMessage: resolvedUserMessage,
     userName,
@@ -166,7 +196,10 @@ export async function commitStoryTurn(
     statsSnapshot: { ...st },
     statData: session.statData,
     options: normalizedOptions.length > 0 ? normalizedOptions : undefined,
+    ...(swipeMerge ?? {}),
   });
+  // The archive is single-use: consume it after any successful commit, matched or not.
+  if (pendingArchive) delete session.pendingSwipeArchive;
 
   // Consume the pending input and its persona only once the floor is on disk.
   clearTurnHandoff(session);

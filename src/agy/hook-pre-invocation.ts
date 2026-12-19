@@ -39,6 +39,11 @@ import {
   popAndBuildNextSubagentJob,
 } from './analyzer-runner.js';
 import { extractWaveOptions, readLastUserInputStamp, readRecentTranscriptTexts } from './transcript-reader.js';
+import {
+  buildCandidateRegenerationPrompt,
+  isRegenerateOptionsCommand,
+  parseRegenerateOptionsCommand,
+} from './candidate-regeneration.js';
 import type { HookOutput } from './hook-session-start.js';
 
 export interface PreInvocationInput {
@@ -74,6 +79,41 @@ export function handlePreInvocation(
   }
 
   const convId = payload.conversationId || 'default';
+
+  // Manual candidate regeneration command (`/rp options` / `/rp choices` / `/rp 选项` + optional guidance).
+  // Intercept BEFORE the generic `/rp` binding branch: this is an OOC scheduling command that must never
+  // activate/clear RP, stage story input, touch pendingDirectorInput, or dispatch a writer subagent.
+  if (isRegenerateOptionsCommand(lastUserInput)) {
+    const regenInputHash = hashText(lastUserInput);
+    const regenUserStep = readLastUserInputStamp(payload.transcriptPath);
+    const regenSession = storage.getSession(convId);
+    // AGY may fire PreInvocation again after the main agent's tool call within the SAME user turn.
+    // Suppress follow-ups using the transcript USER_INPUT stamp, or explicit invocationNum > 1.
+    if (
+      (regenUserStep && regenSession.lastDispatchedUserStep === regenUserStep) ||
+      (regenSession.lastUserInputHash === regenInputHash &&
+        typeof payload.invocationNum === 'number' &&
+        payload.invocationNum > 1)
+    ) {
+      return {};
+    }
+    regenSession.lastUserInputHash = regenInputHash;
+    regenSession.lastDispatchedUserStep = regenUserStep ?? undefined;
+    storage.saveSession(regenSession);
+
+    const parsedCmd = parseRegenerateOptionsCommand(lastUserInput);
+    const regen = buildCandidateRegenerationPrompt(storage, { guidance: parsedCmd?.guidance });
+    const systemMessage = regen.ok
+      ? regen.prompt
+      : `[Story Director · OOC] ${regen.error} 请只用一句简短中文告知用户，不要续写正文，也不要派发子智能体。`;
+    return {
+      injectSteps: [
+        {
+          systemMessage: { systemMessage },
+        },
+      ],
+    };
+  }
 
   // `/rp` / `/rp off` per-conversation binding: activates RP ONLY for this conversation window
   // (even before a card is selected), leaving all other normal AGY chats 100% untouched.

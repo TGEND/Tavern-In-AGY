@@ -28,6 +28,8 @@ interface TavernStatusSidebarProps {
   storyTurns?: FloorProps['storyTurns'];
   worldbookNames?: FloorProps['worldbookNames'];
   charWorldbookName?: string | null;
+  /** Optional scene/CG gallery rendered in a sibling sidebar tab. */
+  scenePanel?: React.ReactNode;
 }
 
 interface StatusView {
@@ -82,9 +84,11 @@ export function TavernStatusSidebar({
   storyTurns,
   worldbookNames,
   charWorldbookName,
+  scenePanel,
 }: TavernStatusSidebarProps) {
   const [selected, setSelected] = useState('');
   const [refreshCount, setRefreshCount] = useState(0);
+  const [sidebarMode, setSidebarMode] = useState<'status' | 'scene'>('status');
 
   const views = useMemo<StatusView[]>(() => {
     const found: StatusView[] = [];
@@ -123,70 +127,99 @@ export function TavernStatusSidebar({
   return (
     <aside className="play-status-sidebar" aria-label="酒馆状态">
       <div className="play-status-head">
-        <strong>酒馆状态</strong>
-        <button
-          type="button"
-          className="btn btn-xs"
-          title="刷新状态面板"
-          onClick={() => setRefreshCount(value => value + 1)}
-        >
-          ↻
-        </button>
-      </div>
-      <div className="play-status-tabs" role="tablist" aria-label="状态面板">
-        {views.length > 1
-          ? views.map(view => (
-              <button
-                key={view.key}
-                type="button"
-                role="tab"
-                aria-selected={view.key === activeKey}
-                className={`play-status-tab ${view.key === activeKey ? 'active' : ''}`}
-                onClick={() => setSelected(view.key)}
-              >
-                {view.title}
-              </button>
-            ))
-          : activeView && <span className="play-status-single-title">{activeView.title}</span>}
-      </div>
-      <div className="play-status-body">
-        {activeView ? (
-          <FloorRenderer
-            key={frameKey}
-            cardContext={cardContext}
-            onApiProxy={onApiProxy}
-            onExportFile={onExportFile}
-            narrative={activeView.marker}
-            messageId={messageId}
-            depth={0}
-            regexScripts={[activeView.rule]}
-            enableRegex={enableRegex}
-            allowSandboxIframe
-            unknownTagMode={unknownTagMode}
-            stripStatusPanel={false}
-            disableStatusPlaceholderSupply
-            charName={charName}
-            userName={userName}
-            statData={statData}
-            scopedVariables={scopedVariables}
-            storyTurns={storyTurns}
-            worldbookNames={worldbookNames}
-            charWorldbookName={charWorldbookName}
-            onSendMessage={onSendMessage}
-            onSetInput={onSetInput}
-            onUpdateStatData={onUpdateStatData}
-            onGetWorldbook={onGetWorldbook}
-            onReplaceWorldbook={onReplaceWorldbook}
-            onMutateMessages={onMutateMessages}
-          />
-        ) : (
-          <div className="play-status-empty">当前角色卡没有可渲染的持久状态面板。</div>
+        <div className="play-status-mode-tabs" role="tablist" aria-label="侧边栏功能">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarMode === 'status'}
+            className={`play-status-mode-tab ${sidebarMode === 'status' ? 'active' : ''}`}
+            onClick={() => setSidebarMode('status')}
+          >
+            酒馆状态
+          </button>
+          {scenePanel && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sidebarMode === 'scene'}
+              className={`play-status-mode-tab ${sidebarMode === 'scene' ? 'active' : ''}`}
+              onClick={() => setSidebarMode('scene')}
+            >
+              场景图
+            </button>
+          )}
+        </div>
+        {sidebarMode === 'status' && (
+          <button
+            type="button"
+            className="btn btn-xs"
+            title="刷新状态面板"
+            onClick={() => setRefreshCount(value => value + 1)}
+          >
+            ↻
+          </button>
         )}
-        <details className="play-status-mvu">
-          <summary>MVU 变量树</summary>
-          <MvuTreeView data={statData} />
-        </details>
       </div>
+      {sidebarMode === 'scene' && scenePanel ? (
+        <div className="play-status-body play-status-scene-body">{scenePanel}</div>
+      ) : (
+        <>
+          <div className="play-status-tabs" role="tablist" aria-label="状态面板">
+            {views.length > 1
+              ? views.map(view => (
+                  <button
+                    key={view.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={view.key === activeKey}
+                    className={`play-status-tab ${view.key === activeKey ? 'active' : ''}`}
+                    onClick={() => setSelected(view.key)}
+                  >
+                    {view.title}
+                  </button>
+                ))
+              : activeView && <span className="play-status-single-title">{activeView.title}</span>}
+          </div>
+          <div className="play-status-body">
+            {activeView ? (
+              <FloorRenderer
+                key={frameKey}
+                cardContext={cardContext}
+                onApiProxy={onApiProxy}
+                onExportFile={onExportFile}
+                narrative={activeView.marker}
+                messageId={messageId}
+                depth={0}
+                regexScripts={[activeView.rule]}
+                enableRegex={enableRegex}
+                allowSandboxIframe
+                unknownTagMode={unknownTagMode}
+                stripStatusPanel={false}
+                disableStatusPlaceholderSupply
+                charName={charName}
+                userName={userName}
+                statData={statData}
+                scopedVariables={scopedVariables}
+                storyTurns={storyTurns}
+                worldbookNames={worldbookNames}
+                charWorldbookName={charWorldbookName}
+                onSendMessage={onSendMessage}
+                onSetInput={onSetInput}
+                onUpdateStatData={onUpdateStatData}
+                onGetWorldbook={onGetWorldbook}
+                onReplaceWorldbook={onReplaceWorldbook}
+                onMutateMessages={onMutateMessages}
+              />
+            ) : (
+              <div className="play-status-empty">当前角色卡没有可渲染的持久状态面板。</div>
+            )}
+            <details className="play-status-mvu">
+              <summary>MVU 变量树</summary>
+              <MvuTreeView data={statData} />
+            </details>
+          </div>
+        </>
+      )}
     </aside>
   );
 }
