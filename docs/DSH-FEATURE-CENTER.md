@@ -4,7 +4,7 @@ TavernInAGY 的「功能中心」页签（右侧酒馆面板顶部）把 DSH Tav
 
 ## 界面入口
 
-打开 Antigravity 右侧 TavernInAGY 侧栏 → 顶部页签 **功能中心**。面板有四个子页签：
+打开 Antigravity 右侧 TavernInAGY 侧栏 → 左侧导航 **提示词与功能**（原「功能中心」）。面板有四个子页签：
 
 | 子页签 | 内容 |
 | --- | --- |

@@ -47,6 +47,9 @@ import { MvuTreeView } from './MvuTreeView';
 import { TavernStatusSidebar } from './TavernStatusSidebar';
 import { SceneImagePanel } from './SceneImagePanel';
 import { SceneImageSettings } from './SceneImageSettings';
+import StudioRail, { type StudioTab } from './StudioRail';
+import CommandPalette, { type StudioCommand } from './CommandPalette';
+import './studio.css';
 import FeatureCenterPanel from './FeatureCenterPanel';
 import { DEFAULT_DSH_TAVERN_COMPAT, type DshTavernCompatConfig } from '../core/dsh-feature-center';
 import { BranchTreePanel, ForkTurnButton, SwipeSwitcher } from './SwipeBranchControls';
@@ -323,7 +326,7 @@ interface BootstrapData {
 
 const UI_VERSION = '0.10.0';
 
-type TabKey = 'chat' | 'personas' | 'cards' | 'presets' | 'lorebooks' | 'memory' | 'dsh' | 'state';
+type TabKey = StudioTab;
 type RegexScope = 'global' | 'preset' | 'card';
 
 interface RegexTarget {
@@ -465,6 +468,42 @@ export function AppView() {
     picked: [],
   });
   const [candidateRegenerating, setCandidateRegenerating] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [inspectorVisible, setInspectorVisible] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const stored = window.localStorage.getItem('tavern.studio.inspectorVisible');
+        if (stored === '0' || stored === '1') return stored === '1';
+      }
+    } catch {
+      // Ignore unavailable localStorage in sandboxed hosts.
+    }
+    return typeof window !== 'undefined' ? window.innerWidth >= 900 : true;
+  });
+  const toggleInspector = () => {
+    setInspectorVisible((previous) => {
+      const next = !previous;
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('tavern.studio.inspectorVisible', next ? '1' : '0');
+        }
+      } catch {
+        // Ignore unavailable localStorage in sandboxed hosts.
+      }
+      return next;
+    });
+  };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [branchPanelOpen, setBranchPanelOpen] = useState(false);
   const [swipeSwitchingId, setSwipeSwitchingId] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
@@ -2510,8 +2549,181 @@ export function AppView() {
       ? scopedVarsRef.current
       : (data.scopedVariables ?? scopedVarsRef.current);
 
+  const activeSlotLabel =
+    (data.chatSlots ?? []).find((slot) => slot.slotId === (data.activeChatSlot || 'default'))?.label ??
+    data.activeChatSlot ??
+    '默认存档';
+  const memoryEngineActive = Boolean(
+    data.config.memoryPlugin?.enabled ||
+      data.tableDbStatus?.config.enabled ||
+      data.tableDbStatus?.plotPlannerEffectivelyActive,
+  );
+  const promptAssetCount =
+    (data.config.dshTavernCompat?.guides?.length ?? 0) +
+    (data.config.dshTavernCompat?.writingSkills?.length ?? 0);
+
+  const navigateStudio = (next: TabKey) => {
+    setTab(next);
+    if (next !== 'chat') setBranchPanelOpen(false);
+  };
+
+  const studioCommands: StudioCommand[] = [
+    {
+      id: 'nav-chat',
+      label: '剧情',
+      group: '前往',
+      description: '正文、候选行动与对话输入',
+      keywords: ['chat', 'story', '正文'],
+      run: () => navigateStudio('chat'),
+    },
+    {
+      id: 'nav-cards',
+      label: '角色卡',
+      group: '前往',
+      description: '导入、收藏与切换角色卡',
+      keywords: ['cards', 'character', '角色'],
+      run: () => navigateStudio('cards'),
+    },
+    {
+      id: 'nav-lorebooks',
+      label: '世界书',
+      group: '前往',
+      description: '管理角色卡内嵌世界书与独立世界书',
+      keywords: ['lorebook', 'world', '世界书'],
+      run: () => navigateStudio('lorebooks'),
+    },
+    {
+      id: 'nav-presets',
+      label: '预设',
+      group: '前往',
+      description: '切换预设并管理提示词与正则',
+      keywords: ['preset', '预设'],
+      run: () => navigateStudio('presets'),
+    },
+    {
+      id: 'nav-personas',
+      label: '玩家',
+      group: '前往',
+      description: '新建与切换玩家人设',
+      keywords: ['persona', 'player', '玩家'],
+      run: () => navigateStudio('personas'),
+    },
+    {
+      id: 'nav-memory',
+      label: '记忆与规划',
+      group: '前往',
+      description: '长期记忆、表格数据库、周期分析与剧情规划',
+      keywords: ['memory', 'table', 'plot', '记忆'],
+      run: () => navigateStudio('memory'),
+    },
+    {
+      id: 'nav-dsh',
+      label: '提示词与功能',
+      group: '前往',
+      description: 'DSH 功能开关、提示词库、Guide 与写作 Skill',
+      keywords: ['dsh', 'prompt', 'guide', 'skill', '功能中心'],
+      run: () => navigateStudio('dsh'),
+    },
+    {
+      id: 'nav-state',
+      label: '设置',
+      group: '前往',
+      description: '画面、模型、存档、IM 与系统设置',
+      keywords: ['settings', '设置', '配置'],
+      run: () => navigateStudio('state'),
+    },
+    {
+      id: 'regenerate-options',
+      label: '重新生成候选项',
+      group: '游玩操作',
+      description: '通过主对话重写当前楼的候选行动，不推进正文',
+      hint: '不推进正文',
+      disabled:
+        candidateRegenerating ||
+        !canMessage ||
+        Boolean(pendingSend) ||
+        data.config.dshTavernCompat?.features?.candidateRegeneration === false,
+      run: () => {
+        void requestCandidateRegeneration();
+      },
+    },
+    {
+      id: 'reroll',
+      label: '重 Roll 最新楼',
+      group: '游玩操作',
+      description: '撤回最新楼并将原玩家输入填回输入框',
+      hint: '保留旧版',
+      disabled:
+        !canMessage ||
+        rollingBack ||
+        Boolean(pendingSend) ||
+        (data.storyTurns?.length ?? 0) === 0,
+      run: () => {
+        void prepareReplay(data.storyTurns.at(-1));
+      },
+    },
+    {
+      id: 'new-slot',
+      label: '新建空白存档',
+      group: '存档',
+      description: '保留旧存档，开启一个干净的新周目',
+      hint: '新周目',
+      disabled: !activeCard || Boolean(pendingSend),
+      run: () => {
+        void callTool('story_app_new_chat_slot', {}).then((ok) => {
+          if (ok) {
+            navigateStudio('chat');
+            setStatusMsg('已开启新存档（旧记录完好保留）');
+          }
+        });
+      },
+    },
+    {
+      id: 'branch-tree',
+      label: '打开分支树',
+      group: '存档',
+      description: '查看存档分支、切换或删除非当前分支',
+      hint: '存档树',
+      disabled: !activeCard,
+      run: () => {
+        navigateStudio('chat');
+        setBranchPanelOpen(true);
+      },
+    },
+    {
+      id: 'toggle-inspector',
+      label: inspectorVisible ? '收起右侧状态栏' : '展开右侧状态栏',
+      group: '视图',
+      description: '让正文区域更宽，或在右侧查看状态与场景图',
+      hint: '状态栏',
+      disabled: !(tab === 'chat' && showStatusSidebar),
+      run: toggleInspector,
+    },
+    {
+      id: 'sync',
+      label: '同步最新数据',
+      group: '系统',
+      description: '刷新楼层、状态与当前配置',
+      hint: '刷新',
+      run: () => {
+        setStatusMsg('正在同步最新楼层与状态…');
+        void callTool('story_app_bootstrap', {});
+      },
+    },
+    {
+      id: 'toggle-enabled',
+      label: data.config.enabled ? '暂停酒馆' : '启用酒馆',
+      group: '系统',
+      description: data.config.enabled ? '暂停本轮接管，保留全部配置与存档' : '恢复本轮接管',
+      hint: data.config.enabled ? '暂停' : '启用',
+      run: () => {
+        void callTool('story_app_update_config', { enabled: !data.config.enabled });
+      },
+    },
+  ];
+
   return (
-    <div className="app-shell" style={shellStyle}>
+    <div className="app-shell studio-shell" style={shellStyle}>
       {helperNotice && (
         <dialog ref={noticeDialog} aria-label="卡片提示" className="card-box helper-notice" onClose={() => setHelperNotice('')}>
           <p>{helperNotice}</p>
@@ -2597,48 +2809,130 @@ export function AppView() {
         onSchemaCountChange={setMvuSchemaCount}
         onScriptError={handleScriptError}
       />
-      <div className="header">
-        <div className="header-title">
-          {activeCard?.avatarDataUrl ? (
-            <img
-              src={activeCard.avatarDataUrl}
-              alt={activeCard.name}
-              style={{ width: 22, height: 22, borderRadius: 2, objectFit: 'cover' }}
-            />
-          ) : (
-            <span>🕯️</span>
+      <header className="studio-topbar">
+        <button
+          type="button"
+          className="studio-brand"
+          onClick={() => navigateStudio('cards')}
+          title={activeCard ? '切换角色卡' : '导入角色卡'}
+        >
+          <div className="studio-brand-avatar" aria-hidden="true">
+            {activeCard?.avatarDataUrl ? (
+              <img src={activeCard.avatarDataUrl} alt="" />
+            ) : (
+              <span>🕯️</span>
+            )}
+          </div>
+          <div className="studio-brand-text">
+            <div className="studio-brand-name" title={activeCard?.name || 'TavernInAGY'}>
+              {activeCard ? activeCard.name : 'TavernInAGY'}
+            </div>
+            <div className="studio-brand-sub">
+              {activeCard
+                ? `${data.config.userName || 'User'} · 第 ${latestNarrativeTurn?.index ?? 0} 楼`
+                : '选择一张角色卡开始'}
+            </div>
+          </div>
+        </button>
+        <div className="studio-topbar-center">
+          <span className={`studio-pill${data.config.enabled ? ' is-live' : ''}`}>
+            <span className="studio-pill-dot" aria-hidden="true" />
+            {data.config.enabled ? 'RP 运行中' : '已暂停'}
+          </span>
+          <button
+            type="button"
+            className="studio-pill studio-pill-muted"
+            title="打开分支与存档"
+            onClick={() => {
+              navigateStudio('chat');
+              setBranchPanelOpen(true);
+            }}
+          >
+            {activeSlotLabel}
+          </button>
+          {(candidateRegenerating || pendingSend) && (
+            <span className="studio-pill studio-pill-live">
+              <span className="studio-pill-dot" aria-hidden="true" />
+              {candidateRegenerating ? '生成候选中…' : '等待落笔…'}
+            </span>
           )}
-          <span>{activeCard ? activeCard.name : 'TavernInAGY'}</span>
-          <span className="badge">{data.config.enabled ? 'RP 运行中' : '已暂停'}</span>
         </div>
-        <div className="row" style={{ gap: 4 }}>
+        <div className="studio-topbar-actions">
           {readOnly && newestTurnId && frontend?.helperScripts.some(script => script.enabled) && (
-            <button className="btn btn-xs" disabled={!runtimeReady || Boolean(data.statBeforePreview)}
+            <button
+              className="studio-icon-btn"
+              disabled={!runtimeReady || Boolean(data.statBeforePreview)}
               title="让当前助手用本楼数据结算一次，仅在此阅读器预览"
-              onClick={() => runtimeRef.current?.previewSettlement(newestTurnId)}>
-              {data.statBeforePreview ? '已预览本楼结算' : '预览本楼结算'}
+              onClick={() => runtimeRef.current?.previewSettlement(newestTurnId)}
+            >
+              <span>{data.statBeforePreview ? '已预览本楼结算' : '预览本楼结算'}</span>
             </button>
           )}
           <button
-            className="btn btn-xs"
+            className="studio-command-trigger"
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            title="打开命令面板 (Ctrl+K)"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" />
+              <path d="m16 16 4.5 4.5" />
+            </svg>
+            <span>命令</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          {tab === 'chat' && showStatusSidebar && (
+            <button
+              className={`studio-icon-btn${inspectorVisible ? ' is-active' : ''}`}
+              type="button"
+              aria-pressed={inspectorVisible}
+              title={inspectorVisible ? '收起右侧状态栏，给正文更多空间' : '展开右侧状态栏'}
+              onClick={toggleInspector}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4.5" width="18" height="15" rx="2" />
+                <path d="M15 4.5v15" />
+              </svg>
+              <span>状态栏</span>
+            </button>
+          )}
+          <button
+            className="studio-icon-btn"
+            type="button"
             onClick={() => {
               if (tab === 'personas') setPersonaRefresh(n => n + 1);
               void callTool('story_app_bootstrap', {});
             }}
             title="手动同步最新楼层与状态"
           >
-            刷新
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 11a8 8 0 0 0-14.6-4.6L3 9" />
+              <path d="M3 4v5h5" />
+              <path d="M4 13a8 8 0 0 0 14.6 4.6L21 15" />
+              <path d="M21 20v-5h-5" />
+            </svg>
+            <span>刷新</span>
           </button>
           <button
-            className={`btn btn-xs ${data.config.enabled ? '' : 'btn-primary'}`}
-            onClick={() =>
-              callTool('story_app_update_config', { enabled: !data.config.enabled })
-            }
+            className={`studio-icon-btn${data.config.enabled ? '' : ' is-active'}`}
+            type="button"
+            title={data.config.enabled ? '暂停本轮接管' : '恢复本轮接管'}
+            onClick={() => callTool('story_app_update_config', { enabled: !data.config.enabled })}
           >
-            {data.config.enabled ? '暂停' : '启用'}
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {data.config.enabled ? (
+                <>
+                  <path d="M8 5v14" />
+                  <path d="M16 5v14" />
+                </>
+              ) : (
+                <path d="M7 4.5v15l12-7.5Z" />
+              )}
+            </svg>
+            <span>{data.config.enabled ? '暂停' : '启用'}</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {(() => {
         if (dismissedVersionWarning) return null;
@@ -2686,34 +2980,20 @@ export function AppView() {
           <button className="btn btn-xs" onClick={() => setNewOrigins([])} aria-label="关闭资源域名提示">关闭</button>
         </aside>
       )}
-      <div className="tabs">
-        <button className={`tab-btn ${tab === 'chat' ? 'active' : ''}`} onClick={() => setTab('chat')}>
-          正文<span className="tab-extra"> ({data.storyTurns?.length ?? 0})</span>
-        </button>
-        <button className={`tab-btn ${tab === 'cards' ? 'active' : ''}`} onClick={() => setTab('cards')}>
-          角色<span className="tab-extra"> ({data.cards.length})</span>
-        </button>
-        <button className={`tab-btn ${tab === 'personas' ? 'active' : ''}`} onClick={() => setTab('personas')}
-          title={`玩家人设：${data.config.userName || 'User'}`}>
-          玩家
-        </button>
-        <button className={`tab-btn ${tab === 'presets' ? 'active' : ''}`} onClick={() => setTab('presets')}>
-          预设<span className="tab-extra"> ({data.presets.length})</span>
-        </button>
-        <button className={`tab-btn ${tab === 'lorebooks' ? 'active' : ''}`} onClick={() => setTab('lorebooks')}>
-          世界书<span className="tab-extra"> ({data.lorebooks.length + (activeCard?.hasEmbeddedLorebook ? 1 : 0)})</span>
-        </button>
-        <button className={`tab-btn ${tab === 'memory' ? 'active' : ''}`} onClick={() => setTab('memory')}>
-          记忆<span className="tab-extra">{(data.config.memoryPlugin?.enabled || data.tableDbStatus?.config.enabled || data.tableDbStatus?.plotPlannerEffectivelyActive) ? ' ●' : ''}</span>
-        </button>
-        <button className={`tab-btn ${tab === 'dsh' ? 'active' : ''}`} onClick={() => setTab('dsh')} title="DSH 功能开关、提示词库、Guide 与写作 Skill">
-          功能中心<span className="tab-extra">{(data.config.dshTavernCompat?.guides?.length ?? 0) + (data.config.dshTavernCompat?.writingSkills?.length ?? 0) > 0 ? ' ●' : ''}</span>
-        </button>
-        <button className={`tab-btn ${tab === 'state' ? 'active' : ''}`} onClick={() => setTab('state')}>
-          <span className="tab-extra">状态与</span>设置
-        </button>
-      </div>
-
+      <div className="studio-body">
+        <StudioRail
+          active={tab}
+          onSelect={navigateStudio}
+          turnCount={data.storyTurns?.length ?? 0}
+          cardCount={data.cards.length}
+          lorebookCount={data.lorebooks.length + (activeCard?.hasEmbeddedLorebook ? 1 : 0)}
+          presetCount={data.presets.length}
+          memoryActive={memoryEngineActive}
+          promptBadge={promptAssetCount > 0 ? String(promptAssetCount) : undefined}
+          enabled={data.config.enabled}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
+        <main className="studio-content">
       {tab === 'chat' && (
         <>
           {hasMvuInfo && (
@@ -2739,25 +3019,53 @@ export function AppView() {
         </>
       )}
       {(tab === 'chat' || panelScope) && (
-        <div className={`play-layout${data.config.dshTavernCompat?.features?.dialogueBubbles === true ? ' dialogue-bubbles-on' : ''}`}>
+        <div className={`play-layout${data.config.dshTavernCompat?.features?.dialogueBubbles === true ? ' dialogue-bubbles-on' : ''}${tab !== 'chat' ? ' is-standby' : ''}`}>
           <div className="play-main">
             <div className="chat-stream" style={tab === 'chat' ? undefined : { display: 'none' }}>
         {tab === 'chat' && (
           <>
             {!activeCard && (
-              <div className="story-paper">
-                <div className="story-prose">
-                  <p>欢迎来到暖墨书房。请先前往顶部「角色」与「预设」页导入角色卡与社区预设，即可在此直接落笔开演。</p>
+              <section className="studio-welcome" aria-label="开始前准备">
+                <div className="studio-welcome-kicker">开场之前</div>
+                <h2 className="studio-welcome-title">把故事交给角色，把节奏留给自己</h2>
+                <p className="studio-welcome-desc">
+                  导入角色卡与预设，选一个存档，开始这一场只属于你们的演出。
+                </p>
+                <div className="studio-welcome-steps">
+                  <div className="studio-welcome-step">
+                    <span className="studio-welcome-step-no">01</span>
+                    <div>
+                      <strong>选角色卡</strong>
+                      <p>导入 PNG / JSON 卡片，建立你的角色库。</p>
+                    </div>
+                  </div>
+                  <div className="studio-welcome-step">
+                    <span className="studio-welcome-step-no">02</span>
+                    <div>
+                      <strong>挑一个预设</strong>
+                      <p>沿用社区预设，或调整自己的提示词方案。</p>
+                    </div>
+                  </div>
+                  <div className="studio-welcome-step">
+                    <span className="studio-welcome-step-no">03</span>
+                    <div>
+                      <strong>写下第一句</strong>
+                      <p>候选项、状态栏和生图都会随着剧情展开。</p>
+                    </div>
+                  </div>
                 </div>
-                <div className="row" style={{ justifyContent: 'flex-start' }}>
-                  <button className="btn btn-primary" onClick={() => setTab('cards')}>
+                <div className="studio-welcome-actions">
+                  <button className="btn btn-primary" onClick={() => navigateStudio('cards')}>
                     去导入角色卡
                   </button>
-                  <button className="btn" onClick={() => setTab('presets')}>
-                    去导入社区预设
+                  <button className="btn" onClick={() => navigateStudio('presets')}>
+                    浏览预设
+                  </button>
+                  <button className="btn" onClick={() => setCommandPaletteOpen(true)}>
+                    打开命令面板
                   </button>
                 </div>
-              </div>
+              </section>
             )}
 
             {hiddenFloors > 0 && (
@@ -3427,14 +3735,14 @@ export function AppView() {
               </div>
             </div>
 
-            <div className="muted" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div className="studio-status" title={statusMsg}>
               {statusMsg}
             </div>
           </div>
         </>
       )}
           </div>
-          {tab === 'chat' && showStatusSidebar && (
+          {tab === 'chat' && showStatusSidebar && inspectorVisible && (
             <TavernStatusSidebar
               regexScripts={data.activeDisplayRegexScripts ?? []}
               statData={data.statData ?? {}}
@@ -3444,6 +3752,7 @@ export function AppView() {
               enableRegex={enableRegexBeautify}
               latestTurnId={latestNarrativeTurnId}
               posture={latestNarrativeTurn?.posture}
+              onClose={toggleInspector}
               unknownTagMode={unknownTagMode}
               cardContext={floorCardContext}
               onApiProxy={handleApiProxy}
@@ -5230,6 +5539,13 @@ export function AppView() {
           <div className="status-banner">{statusMsg}</div>
         </div>
       )}
+        </main>
+      </div>
+      <CommandPalette
+        open={commandPaletteOpen}
+        commands={studioCommands}
+        onClose={() => setCommandPaletteOpen(false)}
+      />
     </div>
   );
 }

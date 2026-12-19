@@ -43,7 +43,7 @@
 - 当前本机存档已从 DSH Tavern 补回可恢复的候选行动（原程序只保留最近约 30 个候选任务，更早的已清理）。
 
 ### 6. DSH 功能中心与提示词库
-- 顶部新增「功能中心」页签，包含四个子页：**功能开关 / 提示词库 / Guide 与写作 Skill / 导入导出**。
+- 左侧导航「提示词与功能」页（原顶部功能中心）包含四个子页：**功能开关 / 提示词库 / Guide 与写作 Skill / 导入导出**。
 - 15 项功能开关（12 个布尔 + 3 个下拉），按核心写作、候选项、文风与姿势、记忆与压缩、生图、界面交互分组；均为真实接线（详见 [DSH-FEATURE-CENTER.md](DSH-FEATURE-CENTER.md)）。
   - 核心写作：`storyPrompt`、`systemAppend`、`guides`、`writingSkills`、`writerCommitMode`。
   - 候选项：`autoOptions`、`candidateRegeneration`、`candidateDismissMode`（选择一项后收起 / 发送后收起）。
@@ -62,6 +62,21 @@
 - 写入上下文的关键提示词：`story`、`system-append`、`style-reference-*`、`agy-guide-injection`、`agy-writing-skill-injection`、`agy-posture-instruction`、`agy-memory-summary`、`story-compaction`（自定义时）、`agy-auto-options`、`agy-candidate-regeneration`、`agy-plot-planner`（自定义时追加）、`agy-table-db-update`（自定义时追加）。
 - 未接入当前管线的 DSH 提示词（角色卡工作台/剧本/精修/气泡/电话/骰子等）仍完整保存在提示词库中，可编辑、导入、导出，供兼容预设或后续模块使用。
 - 提示词接线细节、支持格式与边界见 [DSH-FEATURE-CENTER.md](DSH-FEATURE-CENTER.md)。
+
+### 7. DSH 风格 Studio 操作层
+- 新增 `src/ui/StudioRail.tsx`、`src/ui/CommandPalette.tsx`、`src/ui/studio.css`，`src/ui/App.tsx` 改为「顶部上下文栏 + 左侧分组导航 + 内容区」的 Studio 布局；旧顶部 7 个页签已移除，统一改由左侧导航进入。
+- 左侧导航四组：
+  - 游玩：剧情（显示楼层数）
+  - 资料：角色卡、世界书、预设、玩家
+  - 智能：记忆与规划（启用时圆点）、提示词与功能（Guide/Skill 数量角标）
+  - 系统：设置（原状态与设置）
+- 顶栏：当前角色头像/名称、玩家名与当前楼数、RP 运行状态、当前存档标签（点击打开分支树）、运行/候选状态；右侧「命令 Ctrl K」、状态栏开关、刷新、暂停/启用。点击角色区跳转角色卡页。
+- 命令面板（`Ctrl/Cmd + K`）：支持模糊/多关键词过滤（分组：前往 / 游玩操作 / 存档 / 视图 / 系统），键盘上下选择、Enter 执行、Esc 关闭、鼠标悬停/点击；包含 8 个页面跳转、重新生成候选项、重 Roll 最新楼、新建空白存档、打开分支树、收起/展开状态栏、同步数据、暂停/启用。
+- 右侧状态栏：`inspectorVisible` 状态持久化到 `localStorage['tavern.studio.inspectorVisible']`；宽屏默认展开，窄屏（`container ≤ 820px`）作为右侧浮层覆盖正文；顶栏「状态栏」按钮与状态栏标题栏「×」都能收起，顶栏按钮可恢复（`statusBarMode !== 'sidebar'` 时隐藏）。
+- 开场引导：无激活角色卡时显示「开场之前」三步引导（选角色卡 / 挑预设 / 写下第一句）及导入角色卡、浏览预设、打开命令面板入口。
+- 视觉：沿用暖墨色；新增 `--studio-*` 变量；UI chrome（顶栏、侧栏、命令面板、按钮、状态行）使用现代无衬线字体，正文与候选文案保持衬线；新增 focus-visible、reduced-motion、滚动条与候选/输入区细化样式。
+- 响应式：容器宽度 ≤900px 时侧栏收为 50px 图标栏、隐藏顶栏中间状态；≤820px 状态栏改浮层；≤720px 导航条移至顶部横向滚动、顶栏按钮仅留图标；≤640px 开场步骤单列；≤520px 隐藏步骤描述与命令面板按全宽展示。
+- 说明：这是「路线 C」的 Studio 操作层/UI 第一阶段，复用现有 TavernInAGY 引擎；MCP App 只控制侧栏 iframe 内部，不替换 Antigravity 主聊天区（与 DSH Tavern 的整页宿主接管不同）。
 
 ## 安装 / 换电脑复用
 
@@ -120,14 +135,16 @@ Windows 下插件默认数据目录：
 
 - `npx tsc --noEmit -p tsconfig.json`：通过
 - `npm test`：50 个测试文件、469 个测试通过，1 个 opt-in live 测试跳过（共 470）
-- `npm run build`：通过（单文件 UI 约 1.82 MB）
+- `npm run build`：通过（单文件 UI 约 1.88 MB）
 - 实际本机 ComfyUI live 测试：用 DSH 的 Anima workflow 成功生成并落盘（`tests/scene-image.test.ts` 里有 `TAVERN_COMFY_LIVE=1` 的跳过测试）
 - MCP 实测：`story_app_fork_slot` → 切回 → `story_app_delete_branch_slot` 清理通过；`story_app_generate_scene_image` / `list` / `get` / `delete` 通过
 - CDP 实机验证：右侧状态面板、场景图页（含生成图）、分支树面板、候选面板重新生成按钮、楼层分支按钮均正常渲染
 - DSH 功能中心 CDP 实机验证：功能中心页签与四个子页渲染正常；通过界面编辑 `story` 提示词并保存 → 写入 `dshTavernCompat.promptSets[0].prompts.story`，恢复默认后覆盖清除；通过界面 `合并导入` JSON 提示词 → 写入生效并显示统计，`覆盖导入` `{}` → 恢复默认；开关「对话气泡」→ 保存 → `config.imageGeneration` / `dshTavernCompat` 同步且 `.play-layout.dialogue-bubbles-on` 生效，再次关闭保存恢复
+- Studio UI CDP 实机验证（重启 Antigravity 后）：旧 `.tabs` 为 0、左侧 8 个分组导航项、顶栏/命令面板/正文/候选/输入区/状态栏全部渲染；点击 `.studio-command-trigger` 打开面板并点击「提示词与功能」→ 导航切换、`DSH 功能中心` 四个子页正常且占满内容区（`play-layout.is-standby` 隐藏不占位）；回「剧情」→ 98 楼与状态栏恢复；顶栏「状态栏」按钮与侧栏「×」收起/恢复通过；`Ctrl+K` 打开、`Esc` 关闭命令面板通过；命令面板输入「存档」过滤出设置/新建空白存档/打开分支树/暂停并执行「打开分支树」通过；520px 窄宽度下左侧栏变横向导航条、状态栏改浮层；实机截图检查主界面、功能中心与命令面板视觉
 
 ## 已知边界
 
+- Studio 操作层只覆盖 MCP App 侧栏内部：顶栏、左侧导航、命令面板、正文/候选/输入区与右侧状态栏；Antigravity 宿主的主聊天区、窗口标题栏和全局主题仍由宿主控制，和 DSH Tavern 的整页 UI 接管不同。
 - 场景图目前按楼层手动/重新生成触发；没有实现自动每轮生图，也没有角色立绘差分图库。
 - 分支树按存档 slot 管理（`default` 为根，分支是新 slot）；不支持在同一 slot 内以树形 UI 任意删除中间节点。
 - 手动重新生成候选项依赖 Antigravity 主对话执行 `/rp options`，会消耗一次主模型请求；若主 agent 未按要求调用工具，它会超时并在状态栏提示稍后刷新。

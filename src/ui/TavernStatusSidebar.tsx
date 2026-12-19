@@ -32,6 +32,8 @@ interface TavernStatusSidebarProps {
   scenePanel?: React.ReactNode;
   /** Latest extracted <posture> state for this turn. */
   posture?: string;
+  /** Collapse the sidebar (used by the Studio shell's inspector toggle). */
+  onClose?: () => void;
 }
 
 interface StatusView {
@@ -88,6 +90,7 @@ export function TavernStatusSidebar({
   charWorldbookName,
   scenePanel,
   posture,
+  onClose,
 }: TavernStatusSidebarProps) {
   const [selected, setSelected] = useState('');
   const [refreshCount, setRefreshCount] = useState(0);
@@ -152,16 +155,29 @@ export function TavernStatusSidebar({
             </button>
           )}
         </div>
-        {sidebarMode === 'status' && (
-          <button
-            type="button"
-            className="btn btn-xs"
-            title="刷新状态面板"
-            onClick={() => setRefreshCount(value => value + 1)}
-          >
-            ↻
-          </button>
-        )}
+        <div className="play-status-head-actions">
+          {sidebarMode === 'status' && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              title="刷新状态面板"
+              onClick={() => setRefreshCount(value => value + 1)}
+            >
+              ↻
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="btn btn-xs play-status-close"
+              title="收起状态栏"
+              aria-label="收起状态栏"
+              onClick={onClose}
+            >
+              ×
+            </button>
+          )}
+        </div>
       </div>
       {sidebarMode === 'scene' && scenePanel ? (
         <div className="play-status-body play-status-scene-body">{scenePanel}</div>
