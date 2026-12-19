@@ -663,8 +663,8 @@ export interface TavernConfig {
   enableRegexBeautify?: boolean;
   /** Fallback handling ONLY for leftover custom XML tags not consumed by any preset/card regex */
   unknownTagMode?: 'fold' | 'keep' | 'hide';
-  /** Where large status/variable panels are rendered: only newest floor (default), every floor, or hidden. */
-  statusBarMode?: 'latest' | 'all' | 'off';
+  /** Where large status/variable panels are rendered: persistent sidebar (default), only newest floor, every floor, or hidden. */
+  statusBarMode?: 'sidebar' | 'latest' | 'all' | 'off';
   /** Ask the writer to append <wave_options> candidate actions after each reply. */
   autoOptionsInReply?: boolean;
   /** SillyTavern-style Author's Note injected near the end of story history */
@@ -1009,7 +1009,7 @@ export function createDefaultConfig(): TavernConfig {
     maxReadingWidth: 0,
     enableRegexBeautify: true,
     unknownTagMode: 'fold',
-    statusBarMode: 'latest',
+    statusBarMode: 'sidebar',
     autoOptionsInReply: true,
     authorsNote: '',
     authorsNoteEnabled: false,

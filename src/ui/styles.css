@@ -1384,3 +1384,246 @@ body {
 .tx-options-history .tx-options-list {
   margin-top: 5px;
 }
+
+/* --- DSH-like play layout with persistent card status sidebar --- */
+.play-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.play-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.play-main > .chat-stream {
+  flex: 1;
+  min-height: 0;
+}
+
+.play-status-sidebar {
+  flex: 0 0 auto;
+  width: clamp(300px, 36%, 460px);
+  min-width: 280px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ink-border);
+  border-radius: 4px;
+  background: var(--ink-header);
+  overflow: hidden;
+}
+
+.play-status-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--ink-border);
+  color: var(--ink-text-bright);
+  font-size: 12px;
+}
+
+.play-status-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ink-border);
+}
+
+.play-status-tab {
+  border: 1px solid var(--ink-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-text-muted);
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.play-status-tab:hover,
+.play-status-tab.active {
+  background: var(--ink-accent-soft);
+  border-color: var(--ink-border-strong);
+  color: var(--ink-text-bright);
+}
+
+.play-status-single-title {
+  color: var(--ink-text-muted);
+  font-size: 11px;
+}
+
+.play-status-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.play-status-body .floor-segments {
+  width: 100%;
+}
+
+.play-status-body iframe {
+  max-width: 100%;
+}
+
+.play-status-empty {
+  padding: 12px;
+  color: var(--ink-text-muted);
+  font-size: 12px;
+}
+
+.play-status-mvu {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--ink-border);
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--ink-text-muted);
+}
+
+.play-status-mvu > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+/* --- DSH-like candidate action panel above composer --- */
+.candidate-panel {
+  border: 1px solid var(--ink-border);
+  border-radius: 6px;
+  background: var(--ink-surface);
+  overflow: hidden;
+}
+
+.candidate-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.candidate-head:hover {
+  background: var(--ink-accent-soft);
+}
+
+.candidate-head-title {
+  color: var(--ink-text-bright);
+  font-weight: 600;
+}
+
+.candidate-head-count {
+  margin-left: auto;
+  color: var(--ink-text-muted);
+  font-size: 11px;
+}
+
+.candidate-head-chevron {
+  color: var(--ink-text-muted);
+}
+
+.candidate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+  border-top: 1px solid var(--ink-border);
+}
+
+.candidate-body-history {
+  max-height: 220px;
+  padding: 4px 0 0;
+  border-top: 0;
+}
+
+.candidate-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  cursor: pointer;
+}
+
+.candidate-option:hover {
+  background: var(--ink-accent-soft);
+  color: var(--ink-text-bright);
+}
+
+.candidate-option.selected {
+  border-color: var(--ink-border-strong);
+  background: var(--ink-accent-soft);
+}
+
+.candidate-index {
+  flex: 0 0 18px;
+  color: var(--ink-text-muted);
+  font-size: 11px;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.candidate-option-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.candidate-scene-tag {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(184, 163, 131, 0.18);
+  color: var(--ink-accent);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.tx-options-history {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--ink-text-muted);
+}
+
+.tx-options-history > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+@container (max-width: 980px) {
+  .play-status-sidebar {
+    display: none;
+  }
+}

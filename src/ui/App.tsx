@@ -44,6 +44,7 @@ import { callAppTool } from './app-rpc';
 import { createContextEventSource, createFunctionToolRegistry, ST_EVENT_TYPES } from './st-context';
 import { countStoryFloors, resolveMemoryPluginConfig, splitTurnsByRecentFloors } from '../core/memory-engine';
 import { MvuTreeView } from './MvuTreeView';
+import { TavernStatusSidebar } from './TavernStatusSidebar';
 import { TavernFrontendHost, type CardFrontendPayload } from './TavernFrontendHost';
 import { MvuZodRuntimeHost, type MvuZodRuntimeHandle } from './MvuZodRuntimeHost';
 import { FloorRenderer } from './FloorRenderer';
@@ -83,14 +84,9 @@ if (typeof window !== 'undefined') {
 const ST_COMPAT_IMAGE_RE =
   /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
 
-function displayOptionCategory(option: WaveOption): string {
-  const raw = (option.category || option.label || '行动').trim();
-  const key = raw.toLowerCase();
-  if (key === 'action') return '行动';
-  if (key === 'scene') return '场景';
-  if (key === 'dialogue' || key === 'dialog') return '对话';
-  if (key === 'move' || key === 'movement') return '移动';
-  return raw || '行动';
+function isSceneOption(option: WaveOption): boolean {
+  const raw = `${option.category ?? ''} ${option.label ?? ''}`.toLowerCase();
+  return raw.includes('scene') || raw.includes('场景');
 }
 
 function isStatusPanelRegexScript(script: { scriptName?: string; findRegex?: string }): boolean {
@@ -260,7 +256,7 @@ interface TavernConfig {
   maxReadingWidth?: number;
   enableRegexBeautify?: boolean;
   unknownTagMode?: 'fold' | 'keep' | 'hide';
-  statusBarMode?: 'latest' | 'all' | 'off';
+  statusBarMode?: 'sidebar' | 'latest' | 'all' | 'off';
   autoOptionsInReply?: boolean;
   authorsNote?: string;
   authorsNoteEnabled?: boolean;
@@ -441,6 +437,11 @@ export function AppView() {
   const historyRequest = useRef<symbol | null>(null);
   const [showSavedOpening, setShowSavedOpening] = useState(false);
   const [composerText, setComposerText] = useState<string>('');
+  const [candidateUi, setCandidateUi] = useState<{ key: string; open: boolean; picked: number[] }>({
+    key: '',
+    open: false,
+    picked: [],
+  });
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const sendingRef = useRef<boolean>(false);
   const pendingBaseLastTurnIdRef = useRef<string | null>(null);
@@ -2276,7 +2277,8 @@ export function AppView() {
     : undefined;
   const enableRegexBeautify = data.config.enableRegexBeautify !== false;
   const unknownTagMode = data.config.unknownTagMode ?? 'fold';
-  const statusBarMode = data.config.statusBarMode ?? 'latest';
+  const statusBarMode = data.config.statusBarMode ?? 'sidebar';
+  const showStatusSidebar = statusBarMode === 'sidebar';
   const visibleFloorLimit = Math.max(2, Math.min(200, data.config.visibleFloorLimit ?? 10));
   const currentTurns = data.storyTurns ?? [];
   const allStoryTurns = earlierPage ? [...earlierPage.turns, ...currentTurns] : currentTurns;
@@ -2285,6 +2287,12 @@ export function AppView() {
   const latestQuickOptions: WaveOption[] = pendingSend
     ? []
     : (latestNarrativeTurn?.options?.length ? latestNarrativeTurn.options : (data.latestOptions ?? []));
+  const latestOptionsKey = `${latestNarrativeTurnId ?? ''}|${latestQuickOptions
+    .map(option => `${option.category ?? ''}:${option.text}`)
+    .join('|')}`;
+  const currentCandidateUi = candidateUi.key === latestOptionsKey
+    ? candidateUi
+    : { key: latestOptionsKey, open: false, picked: [] }; 
   const pickOption = (text: string) => {
     composerTextRef.current = text;
     setComposerText(text);
@@ -2601,7 +2609,10 @@ export function AppView() {
 
         </>
       )}
-      {(tab === 'chat' || panelScope) && <div className="chat-stream" style={tab === 'chat' ? undefined : { display: 'none' }}>
+      {(tab === 'chat' || panelScope) && (
+        <div className="play-layout">
+          <div className="play-main">
+            <div className="chat-stream" style={tab === 'chat' ? undefined : { display: 'none' }}>
         {tab === 'chat' && (
           <>
             {!activeCard && (
@@ -2815,7 +2826,7 @@ export function AppView() {
             {visible.fullEntries.map(({ turn: t, includeUserFull }, idx, arr) => {
               const isEditing = editingTurnId === t.turnId;
               const depth = arr.length - 1 - idx;
-              const suppressStatusPanel = statusBarMode === 'off' || (statusBarMode === 'latest' && t.turnId !== latestNarrativeTurnId);
+              const suppressStatusPanel = statusBarMode !== 'all' && (statusBarMode !== 'latest' || t.turnId !== latestNarrativeTurnId);
               const floorRegexScripts = suppressStatusPanel
                 ? (data.activeDisplayRegexScripts ?? []).filter(script => !isStatusPanelRegexScript(script))
                 : (data.activeDisplayRegexScripts ?? []);
@@ -2945,20 +2956,27 @@ export function AppView() {
                     )}
                     {!isEditing && t.turnId !== latestNarrativeTurnId && (t.options?.length ?? 0) > 0 && (
                       <details className="tx-options-history">
-                        <summary>候选行动 · {t.options!.length} 项</summary>
-                        <div className="tx-options-list">
-                          {t.options!.map((option, optionIndex) => (
-                            <button
-                              key={`${t.turnId}-option-${optionIndex}`}
-                              type="button"
-                              className="tx-option-btn"
-                              title={option.text}
-                              onClick={() => pickOption(option.text)}
-                            >
-                              <span className="tx-option-category">{displayOptionCategory(option)}</span>
-                              <span className="tx-option-text">{option.text}</span>
-                            </button>
-                          ))}
+                        <summary>接下来的行动 · {t.options!.length} 个</summary>
+                        <div className="candidate-body candidate-body-history">
+                          {t.options!.map((option, optionIndex) => {
+                            const scene = isSceneOption(option);
+                            return (
+                              <button
+                                key={`${t.turnId}-option-${optionIndex}`}
+                                type="button"
+                                className="candidate-option"
+                                data-type={scene ? 'scene' : 'action'}
+                                title="填入输入框"
+                                onClick={() => pickOption(scene ? `【场景变化】${option.text}` : option.text)}
+                              >
+                                <span className="candidate-index" aria-hidden="true">{optionIndex + 1}</span>
+                                <span className="candidate-option-text">
+                                  {scene && <span className="candidate-scene-tag">场景变化</span>}
+                                  <span>{option.text}</span>
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </details>
                     )}
@@ -2998,7 +3016,7 @@ export function AppView() {
           </div>
         )}
         {tab === 'chat' && <div ref={chatEndRef} />}
-      </div>}
+            </div>
       {tab === 'chat' && (
         <>
           <div className="composer-dock">
@@ -3024,29 +3042,63 @@ export function AppView() {
                 <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{generationReceipt.excerpt || '没有可显示的模型回复正文。'}</div>
               </details>
             )}
-            <details className="status-hud">
-              <summary>📊 当前状态 · MVU 变量树</summary>
-              <div className="status-hud-body">
-                <MvuTreeView data={data.statData ?? {}} />
-              </div>
-            </details>
             {latestQuickOptions.length > 0 && (
-              <div className="tx-options-bar" role="group" aria-label="最新候选行动">
-                <span className="tx-options-label">候选行动</span>
-                <div className="tx-options-list">
-                  {latestQuickOptions.map((option, optionIndex) => (
-                    <button
-                      key={`latest-option-${optionIndex}`}
-                      type="button"
-                      className="tx-option-btn"
-                      title={option.text}
-                      onClick={() => pickOption(option.text)}
-                    >
-                      <span className="tx-option-category">{displayOptionCategory(option)}</span>
-                      <span className="tx-option-text">{option.text}</span>
-                    </button>
-                  ))}
-                </div>
+              <div className={`candidate-panel${currentCandidateUi.open ? ' is-open' : ''}`} aria-label="接下来的行动">
+                <button
+                  type="button"
+                  className="candidate-head"
+                  aria-expanded={currentCandidateUi.open}
+                  onClick={() => setCandidateUi({ ...currentCandidateUi, open: !currentCandidateUi.open })}
+                >
+                  <span className="candidate-head-title">接下来的行动</span>
+                  <span className="candidate-head-count">{latestQuickOptions.length} 个</span>
+                  <span className="candidate-head-chevron" aria-hidden="true">{currentCandidateUi.open ? '⌃' : '⌄'}</span>
+                </button>
+                {currentCandidateUi.open && (
+                  <div className="candidate-body" role="list">
+                    {latestQuickOptions.map((option, optionIndex) => {
+                      const scene = isSceneOption(option);
+                      const picked = currentCandidateUi.picked.includes(optionIndex);
+                      return (
+                        <button
+                          key={`candidate-${optionIndex}`}
+                          type="button"
+                          role="listitem"
+                          className={`candidate-option${picked ? ' selected' : ''}`}
+                          data-type={scene ? 'scene' : 'action'}
+                          aria-pressed={picked}
+                          title={picked ? '从输入框移除' : '追加到输入框'}
+                          onClick={() => {
+                            const marked = scene ? `【场景变化】${option.text}` : option.text;
+                            const current = composerTextRef.current;
+                            let next: string;
+                            if (picked) {
+                              const lines = current.split('\n');
+                              const at = lines.lastIndexOf(marked);
+                              if (at >= 0) lines.splice(at, 1);
+                              next = lines.join('\n').replace(/^\n+|\n+$/g, '');
+                            } else {
+                              next = current + (current && !current.endsWith('\n') ? '\n' : '') + marked;
+                            }
+                            composerTextRef.current = next;
+                            setComposerText(next);
+                            const pickedIndexes = picked
+                              ? currentCandidateUi.picked.filter(index => index !== optionIndex)
+                              : [...currentCandidateUi.picked, optionIndex];
+                            setCandidateUi({ ...currentCandidateUi, picked: pickedIndexes });
+                            composerRef.current?.focus();
+                          }}
+                        >
+                          <span className="candidate-index" aria-hidden="true">{picked ? '✓' : optionIndex + 1}</span>
+                          <span className="candidate-option-text">
+                            {scene && <span className="candidate-scene-tag">场景变化</span>}
+                            <span>{option.text}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
             <div className="composer-row">
@@ -3179,6 +3231,34 @@ export function AppView() {
             </div>
           </div>
         </>
+      )}
+          </div>
+          {tab === 'chat' && showStatusSidebar && (
+            <TavernStatusSidebar
+              regexScripts={data.activeDisplayRegexScripts ?? []}
+              statData={data.statData ?? {}}
+              charName={activeCard?.name ?? '角色'}
+              userName={data.config.userName || 'User'}
+              messageId={latestNarrativeTurn?.index ?? 0}
+              enableRegex={enableRegexBeautify}
+              latestTurnId={latestNarrativeTurnId}
+              unknownTagMode={unknownTagMode}
+              cardContext={floorCardContext}
+              onApiProxy={handleApiProxy}
+              onExportFile={handleExportFile}
+              onSendMessage={sendTextToChat}
+              onSetInput={pickOption}
+              onUpdateStatData={handleSilentStatUpdate}
+              onGetWorldbook={handleGetWorldbook}
+              onReplaceWorldbook={handleReplaceWorldbook}
+              onMutateMessages={handleMutateMessages}
+              scopedVariables={activeScopedVars}
+              storyTurns={turnsWithCachedStat}
+              worldbookNames={frontend?.worldbookNames}
+              charWorldbookName={activeCard?.charWorldbookName || frontend?.charWorldbookName}
+            />
+          )}
+        </div>
       )}
 
       <UserPersonas open={tab === 'personas'} request={requestPersonas} onSnapshot={onPersonaSnapshot}
@@ -4692,7 +4772,7 @@ export function AppView() {
                 <div className="row">
                   <div>
                     <div>状态栏/变量面板显示方式</div>
-                    <div className="muted">「仅最新楼」只让最新回复渲染状态栏和变量更新块，历史楼层保持干净，长存档更流畅。</div>
+                    <div className="muted">「侧边栏常驻」仿 DSH 酒馆：正文不显示状态卡，右侧固定显示最新角色状态；旧楼层不再重复跑大段 HTML。</div>
                   </div>
                   <select
                     className="input"
@@ -4700,12 +4780,13 @@ export function AppView() {
                     value={statusBarMode}
                     onChange={(e) =>
                       callTool('story_app_update_config', {
-                        statusBarMode: e.target.value as 'latest' | 'all' | 'off',
+                        statusBarMode: e.target.value as 'sidebar' | 'latest' | 'all' | 'off',
                       })
                     }
                   >
-                    <option value="latest">仅最新楼</option>
-                    <option value="all">每层完整显示</option>
+                    <option value="sidebar">侧边栏常驻（推荐）</option>
+                    <option value="latest">仅最新楼正文内</option>
+                    <option value="all">每层正文内</option>
                     <option value="off">全部隐藏</option>
                   </select>
                 </div>

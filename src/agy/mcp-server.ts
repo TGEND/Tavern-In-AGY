@@ -2950,7 +2950,7 @@ registerAppAction(
       maxReadingWidth: z.number().min(0).max(1400).optional(),
       enableRegexBeautify: z.boolean().optional(),
       unknownTagMode: z.enum(['fold', 'keep', 'hide']).optional(),
-      statusBarMode: z.enum(['latest', 'all', 'off']).optional(),
+      statusBarMode: z.enum(['sidebar', 'latest', 'all', 'off']).optional(),
       autoOptionsInReply: z.boolean().optional(),
       authorsNote: z.string().optional(),
       authorsNoteEnabled: z.boolean().optional(),
