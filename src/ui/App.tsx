@@ -4887,7 +4887,7 @@ export function AppView() {
                 />
               </div>
 
-              {tab === 'settings' && (
+              {tab === 'state' && (
                 <SceneImageSettings
                   config={(data.config.imageGeneration ?? {}) as Record<string, unknown>}
                   onSave={(next) => callTool('story_app_update_config', { imageGeneration: next })}
