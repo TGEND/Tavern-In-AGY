@@ -1,3 +1,5 @@
+import { DEFAULT_DSH_TAVERN_COMPAT, type DshTavernCompatConfig } from './dsh-feature-center.js';
+
 export interface LorebookEntry {
   uid: string;
   /** Original World Info metadata, without duplicating large entry texts. */
@@ -176,6 +178,8 @@ export interface StoryTurn {
   /** Speaker at the time of the turn. Older logs use the pre-migration name. */
   userName?: string;
   narrative: string;
+  /** Extracted latest `<posture>...</posture>` block (TavernInAGY posture settlement). */
+  posture?: string;
   /** Original floor text for display regexes that consume MVU markup. */
   displayNarrative?: string;
   /** Parsed commands for the live MVU event. Older turns predate this field. */
@@ -717,6 +721,8 @@ export interface TavernConfig {
   tableDatabase?: TableDatabaseConfig;
   /** Pre-generation QRF plot planner configuration (requires directorMode) */
   plotPlanner?: PlotPlannerConfig;
+  /** DSH Tavern compatible function center: feature toggles, prompt sets, guides and writing skills. */
+  dshTavernCompat?: DshTavernCompatConfig;
 }
 
 export function createDefaultImOutputFormat(): ImOutputFormatConfig {
@@ -1041,5 +1047,6 @@ export function createDefaultConfig(): TavernConfig {
     authorsNote: '',
     authorsNoteEnabled: false,
     activeChatSlots: {},
+    dshTavernCompat: DEFAULT_DSH_TAVERN_COMPAT,
   };
 }

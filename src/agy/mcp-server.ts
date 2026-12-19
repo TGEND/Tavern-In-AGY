@@ -41,6 +41,8 @@ import {
   switchStorySwipe,
 } from './swipe-branch-actions.js';
 import { REGENERATE_OPTIONS_TOOL_NAME, applyRegeneratedOptions } from './candidate-regeneration.js';
+import { exportDshCompatBundle, normalizeDshTavernCompat } from '../core/dsh-feature-center.js';
+import { importDshCompatConfig, saveDshCompatConfig } from './dsh-compat-actions.js';
 import {
   SCENE_IMAGE_ACTION_NAMES,
   deleteSceneImage,
@@ -1225,6 +1227,103 @@ registerAppAction(
     return {
       content: [{ type: 'text', text: 'ok' }],
       structuredContent: buildBootstrapPayload(),
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_save_dsh_compat',
+  {
+    title: 'Save DSH Feature Center',
+    description: 'Persist DSH Tavern compatible feature switches, prompt sets, guides and writing skills.',
+    inputSchema: {
+      compat: z.unknown(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ compat }) => {
+    try {
+      const saved = saveDshCompatConfig(storage, compat);
+      return {
+        content: [{ type: 'text', text: 'DSH 功能中心已保存' }],
+        structuredContent: {
+          ...buildBootstrapPayload(),
+          featureCenter: saved,
+          saved: true,
+        },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        content: [{ type: 'text', text: `保存失败: ${message}` }],
+        structuredContent: { error: `保存失败: ${message}` },
+        isError: true,
+      };
+    }
+  },
+);
+
+registerAppAction(
+  'story_app_import_dsh_compat',
+  {
+    title: 'Import DSH Prompts and Settings',
+    description:
+      'Import DSH Tavern prompt overrides/settings from JSON text or the local DSH Tavern installation prompts directory.',
+    inputSchema: {
+      json: z.string().optional(),
+      fromLocal: z.boolean().optional(),
+      mode: z.enum(['merge', 'replace']).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ json, fromLocal, mode }) => {
+    if (!json?.trim() && !fromLocal) {
+      return {
+        content: [{ type: 'text', text: '请粘贴 JSON 或选择从本机 DSH 导入' }],
+        structuredContent: { error: '请粘贴 JSON 或选择从本机 DSH 导入' },
+        isError: true,
+      };
+    }
+    try {
+      const outcome = importDshCompatConfig(storage, { json, fromLocal, mode });
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `已导入 DSH 数据: 提示词 ${outcome.result.prompts} 条, Guide ${outcome.result.guides} 条, 写作 Skill ${outcome.result.writingSkills} 条`,
+          },
+        ],
+        structuredContent: {
+          ...buildBootstrapPayload(),
+          featureCenter: outcome.compat,
+          importResult: outcome.result,
+        },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        content: [{ type: 'text', text: `导入失败: ${message}` }],
+        structuredContent: { error: `导入失败: ${message}` },
+        isError: true,
+      };
+    }
+  },
+);
+
+registerAppAction(
+  'story_app_export_dsh_compat',
+  {
+    title: 'Export DSH Feature Center',
+    description: 'Export the current DSH feature center prompt overrides, guides and writing skills as JSON.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const compat = normalizeDshTavernCompat(storage.getConfig().dshTavernCompat);
+    const json = exportDshCompatBundle(compat);
+    return {
+      content: [{ type: 'text', text: 'DSH 功能中心已导出' }],
+      structuredContent: { json, featureCenter: compat },
     };
   },
 );
@@ -3053,6 +3152,23 @@ registerAppAction(
       });
     }
     const next = storage.saveConfig(mergedPatch);
+    // Keep the DSH feature center in sync when legacy settings panels are used.
+    if (
+      patch.autoOptionsInReply !== undefined ||
+      patch.statusBarMode !== undefined ||
+      patch.writerCommitMode !== undefined ||
+      (patch.imageGeneration && Object.prototype.hasOwnProperty.call(patch.imageGeneration, 'enabled'))
+    ) {
+      const compat = normalizeDshTavernCompat(next.dshTavernCompat);
+      const features = { ...compat.features };
+      if (patch.autoOptionsInReply !== undefined) features.autoOptions = patch.autoOptionsInReply;
+      if (patch.statusBarMode !== undefined) features.statusBarMode = patch.statusBarMode;
+      if (patch.writerCommitMode !== undefined) features.writerCommitMode = patch.writerCommitMode;
+      if (patch.imageGeneration && typeof patch.imageGeneration.enabled === 'boolean') {
+        features.sceneImages = patch.imageGeneration.enabled;
+      }
+      storage.saveConfig({ dshTavernCompat: { ...compat, features } });
+    }
     if ((patch.enabled === false && prev.enabled) ||
         (patch.directorMode !== undefined && patch.directorMode !== prev.directorMode)) {
       const session = storage.getSession(DEFAULT_SESSION_ID);

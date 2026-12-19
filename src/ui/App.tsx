@@ -47,6 +47,8 @@ import { MvuTreeView } from './MvuTreeView';
 import { TavernStatusSidebar } from './TavernStatusSidebar';
 import { SceneImagePanel } from './SceneImagePanel';
 import { SceneImageSettings } from './SceneImageSettings';
+import FeatureCenterPanel from './FeatureCenterPanel';
+import { DEFAULT_DSH_TAVERN_COMPAT, type DshTavernCompatConfig } from '../core/dsh-feature-center';
 import { BranchTreePanel, ForkTurnButton, SwipeSwitcher } from './SwipeBranchControls';
 import { TavernFrontendHost, type CardFrontendPayload } from './TavernFrontendHost';
 import { MvuZodRuntimeHost, type MvuZodRuntimeHandle } from './MvuZodRuntimeHost';
@@ -210,6 +212,7 @@ interface StoryTurnItem {
   userMessage?: string;
   userName?: string;
   narrative: string;
+  posture?: string;
   displayNarrative?: string;
   memorySummary?: string;
   options?: WaveOption[];
@@ -281,6 +284,8 @@ interface TavernConfig {
   sensitiveWordFilter?: SensitiveWordFilterConfig;
   promptPadding?: PromptPaddingConfig;
   imBridge?: ImBridgeConfig;
+  imageGeneration?: Record<string, unknown>;
+  dshTavernCompat?: DshTavernCompatConfig;
 }
 
 interface BootstrapData {
@@ -318,7 +323,7 @@ interface BootstrapData {
 
 const UI_VERSION = '0.10.0';
 
-type TabKey = 'chat' | 'personas' | 'cards' | 'presets' | 'lorebooks' | 'memory' | 'state';
+type TabKey = 'chat' | 'personas' | 'cards' | 'presets' | 'lorebooks' | 'memory' | 'dsh' | 'state';
 type RegexScope = 'global' | 'preset' | 'card';
 
 interface RegexTarget {
@@ -464,6 +469,8 @@ export function AppView() {
   const [swipeSwitchingId, setSwipeSwitchingId] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const sendingRef = useRef<boolean>(false);
+  const sendLongPressTimerRef = useRef<number | null>(null);
+  const sendLongPressFiredRef = useRef(false);
   const pendingBaseLastTurnIdRef = useRef<string | null>(null);
   const [cardFrontend, setCardFrontend] = useState<{ signature: string; payload: CardFrontendPayload } | null>(null);
   const helperScriptCache = useRef<HelperScriptCache>(new Map());
@@ -1022,6 +1029,7 @@ export function AppView() {
   ) {
     const text = rawText.trim();
     if (!text || sendingRef.current || pendingSend) return;
+    setCandidateUi((previous) => ({ ...previous, open: false, picked: [] }));
     const app = appRef.current;
     if (!app || !canMessage) {
       setStatusMsg('左侧尚未建立对话：请先在左侧发送第一句，再重开或刷新此面板以启用直聊。');
@@ -1116,6 +1124,25 @@ export function AppView() {
     }
   }
   sendTextToChatRef.current = sendTextToChat;
+
+  const cancelSendLongPress = () => {
+    if (sendLongPressTimerRef.current !== null) {
+      window.clearTimeout(sendLongPressTimerRef.current);
+      sendLongPressTimerRef.current = null;
+    }
+  };
+  const startSendLongPress = () => {
+    if (!canMessage || pendingSend || sendingRef.current) return;
+    if (data?.config.dshTavernCompat?.features?.longPressSendRegenerate !== true) return;
+    cancelSendLongPress();
+    sendLongPressFiredRef.current = false;
+    sendLongPressTimerRef.current = window.setTimeout(() => {
+      sendLongPressTimerRef.current = null;
+      sendLongPressFiredRef.current = true;
+      setStatusMsg('长按发送键：重新生成本轮正文…');
+      void prepareReplay(data?.storyTurns?.at(-1));
+    }, 1000);
+  };
 
   async function restorePendingInput() {
     const app = appRef.current;
@@ -2679,6 +2706,9 @@ export function AppView() {
         <button className={`tab-btn ${tab === 'memory' ? 'active' : ''}`} onClick={() => setTab('memory')}>
           记忆<span className="tab-extra">{(data.config.memoryPlugin?.enabled || data.tableDbStatus?.config.enabled || data.tableDbStatus?.plotPlannerEffectivelyActive) ? ' ●' : ''}</span>
         </button>
+        <button className={`tab-btn ${tab === 'dsh' ? 'active' : ''}`} onClick={() => setTab('dsh')} title="DSH 功能开关、提示词库、Guide 与写作 Skill">
+          功能中心<span className="tab-extra">{(data.config.dshTavernCompat?.guides?.length ?? 0) + (data.config.dshTavernCompat?.writingSkills?.length ?? 0) > 0 ? ' ●' : ''}</span>
+        </button>
         <button className={`tab-btn ${tab === 'state' ? 'active' : ''}`} onClick={() => setTab('state')}>
           <span className="tab-extra">状态与</span>设置
         </button>
@@ -2709,7 +2739,7 @@ export function AppView() {
         </>
       )}
       {(tab === 'chat' || panelScope) && (
-        <div className="play-layout">
+        <div className={`play-layout${data.config.dshTavernCompat?.features?.dialogueBubbles === true ? ' dialogue-bubbles-on' : ''}`}>
           <div className="play-main">
             <div className="chat-stream" style={tab === 'chat' ? undefined : { display: 'none' }}>
         {tab === 'chat' && (
@@ -3183,15 +3213,17 @@ export function AppView() {
                     <span className="candidate-head-count">{latestQuickOptions.length} 个</span>
                     <span className="candidate-head-chevron" aria-hidden="true">{currentCandidateUi.open ? '⌃' : '⌄'}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="candidate-regen-btn"
-                    disabled={candidateRegenerating || Boolean(pendingSend) || !canMessage}
-                    title={canMessage ? '通过主对话重新生成候选项，不推进正文' : '需在已绑定主对话的酒馆侧栏中使用'}
-                    onClick={() => void requestCandidateRegeneration()}
-                  >
-                    {candidateRegenerating ? '生成中…' : '↻ 重新生成'}
-                  </button>
+                  {data.config.dshTavernCompat?.features?.candidateRegeneration !== false && (
+                    <button
+                      type="button"
+                      className="candidate-regen-btn"
+                      disabled={candidateRegenerating || Boolean(pendingSend) || !canMessage}
+                      title={canMessage ? '通过主对话重新生成候选项，不推进正文' : '需在已绑定主对话的酒馆侧栏中使用'}
+                      onClick={() => void requestCandidateRegeneration()}
+                    >
+                      {candidateRegenerating ? '生成中…' : '↻ 重新生成'}
+                    </button>
+                  )}
                 </div>
                 {currentCandidateUi.open && (
                   <div className="candidate-body" role="list">
@@ -3224,7 +3256,13 @@ export function AppView() {
                             const pickedIndexes = picked
                               ? currentCandidateUi.picked.filter(index => index !== optionIndex)
                               : [...currentCandidateUi.picked, optionIndex];
-                            setCandidateUi({ ...currentCandidateUi, picked: pickedIndexes });
+                            const dismissAfterFill =
+                              data.config.dshTavernCompat?.features?.candidateDismissMode === 'after-fill';
+                            setCandidateUi({
+                              ...currentCandidateUi,
+                              picked: pickedIndexes,
+                              open: picked ? currentCandidateUi.open : dismissAfterFill ? false : currentCandidateUi.open,
+                            });
                             composerRef.current?.focus();
                           }}
                         >
@@ -3270,7 +3308,21 @@ export function AppView() {
                 className="btn btn-primary composer-send"
                 disabled={!canMessage || Boolean(pendingSend)}
                 style={{ opacity: composerText.trim() ? 1 : 0.65 }}
-                onClick={() => sendTextToChat(composerRef.current?.value ?? composerTextRef.current)}
+                onPointerDown={startSendLongPress}
+                onPointerUp={cancelSendLongPress}
+                onPointerLeave={cancelSendLongPress}
+                onPointerCancel={cancelSendLongPress}
+                onContextMenu={(event) => {
+                  if (data.config.dshTavernCompat?.features?.longPressSendRegenerate === true) event.preventDefault();
+                }}
+                onClick={() => {
+                  cancelSendLongPress();
+                  if (sendLongPressFiredRef.current) {
+                    sendLongPressFiredRef.current = false;
+                    return;
+                  }
+                  sendTextToChat(composerRef.current?.value ?? composerTextRef.current);
+                }}
               >
                 发送
               </button>
@@ -3391,6 +3443,7 @@ export function AppView() {
               messageId={latestNarrativeTurn?.index ?? 0}
               enableRegex={enableRegexBeautify}
               latestTurnId={latestNarrativeTurnId}
+              posture={latestNarrativeTurn?.posture}
               unknownTagMode={unknownTagMode}
               cardContext={floorCardContext}
               onApiProxy={handleApiProxy}
@@ -3405,14 +3458,17 @@ export function AppView() {
               storyTurns={turnsWithCachedStat}
               worldbookNames={frontend?.worldbookNames}
               charWorldbookName={activeCard?.charWorldbookName || frontend?.charWorldbookName}
-              scenePanel={(
-                <SceneImagePanel
-                  callAction={callActionForPanel}
-                  turnId={latestNarrativeTurn?.turnId}
-                  promptSeed={latestNarrativeTurn?.narrative?.slice(-1200)}
-                  disabled={Boolean(pendingSend)}
-                />
-              )}
+              scenePanel={
+                data.config.dshTavernCompat?.features?.sceneImages === false ||
+                data.config.imageGeneration?.enabled === false ? undefined : (
+                  <SceneImagePanel
+                    callAction={callActionForPanel}
+                    turnId={latestNarrativeTurn?.turnId}
+                    promptSeed={latestNarrativeTurn?.narrative?.slice(-1200)}
+                    disabled={Boolean(pendingSend)}
+                  />
+                )
+              }
             />
           )}
         </div>
@@ -3423,6 +3479,32 @@ export function AppView() {
 
       {tab !== 'chat' && tab !== 'personas' && (
         <div className="main-scroll">
+          {tab === 'dsh' && (
+            <FeatureCenterPanel
+              compat={data.config.dshTavernCompat ?? DEFAULT_DSH_TAVERN_COMPAT}
+              callAction={callActionForPanel}
+              disabled={Boolean(pendingSend)}
+              onChanged={(payload) => {
+                if (!payload || typeof payload !== 'object') return;
+                const sc = payload as Partial<BootstrapData> & {
+                  featureCenter?: DshTavernCompatConfig;
+                  saved?: boolean;
+                  importResult?: { prompts?: number; error?: string };
+                };
+                if (sc.config) {
+                  setData((prev) => (prev ? { ...prev, ...(sc as BootstrapData) } : (sc as BootstrapData)));
+                } else if (sc.featureCenter) {
+                  setData((prev) =>
+                    prev ? { ...prev, config: { ...prev.config, dshTavernCompat: sc.featureCenter } } : prev,
+                  );
+                }
+                if (sc.saved) setStatusMsg('DSH 功能中心已保存并生效');
+                else if (sc.importResult && !sc.importResult.error) {
+                  setStatusMsg(`DSH 数据已导入：提示词 ${sc.importResult.prompts ?? 0} 条`);
+                }
+              }}
+            />
+          )}
           {tab === 'cards' && (
             <div className="card-box">
               <div className="row">

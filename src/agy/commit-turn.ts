@@ -61,6 +61,35 @@ function getActiveStoryKey(config: TavernConfig): string {
   return resolveStoryKey(cardId, slotId);
 }
 
+const POSTURE_TAG_RE = /<posture>([\s\S]*?)<\/posture>/gi;
+const MAX_POSTURE_CHARS = 2000;
+
+/**
+ * Extracts the latest non-empty `<posture>...</posture>` block from narrative prose and
+ * removes every posture block so the tag never leaks into stored prose/display text.
+ * Narratives without posture tags are returned byte-for-byte unchanged.
+ */
+export function extractPostureFromNarrative(text: string): {
+  narrative: string;
+  posture?: string;
+} {
+  if (!text) return { narrative: text };
+  let foundTag = false;
+  let latestPosture = '';
+  for (const match of text.matchAll(POSTURE_TAG_RE)) {
+    foundTag = true;
+    const inner = (match[1] ?? '').trim();
+    if (inner) latestPosture = inner;
+  }
+  if (!foundTag) return { narrative: text };
+  const narrative = text
+    .replace(POSTURE_TAG_RE, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!latestPosture) return { narrative };
+  return { narrative, posture: latestPosture.slice(0, MAX_POSTURE_CHARS) };
+}
+
 export async function commitStoryTurn(
   args: CommitStoryTurnInput,
   storage: TavernStorage,
@@ -114,10 +143,14 @@ export async function commitStoryTurn(
   }
   st.updatedAt = new Date().toISOString();
 
+  // Extract posture tags before any normalization so they never reach stored prose, MVU
+  // extraction, displayNarrative, or swipe archives (regardless of the posture feature toggle).
+  const postureExtraction = extractPostureFromNarrative(args.narrative);
+  const narrativeInput = postureExtraction.narrative;
   // Candidate actions may live inline in the writer output (<wave_options> / <行动选项>).
   // Parse them first, then remove the block so it is stored as structured options only.
-  const inlineOptions = extractWaveOptions([args.narrative]);
-  const narrativeWithoutInlineOptions = args.narrative
+  const inlineOptions = extractWaveOptions([narrativeInput]);
+  const narrativeWithoutInlineOptions = narrativeInput
     .replace(/<(wave_options|行动选项)>[\s\S]*?<\/\1>/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trimEnd();
@@ -191,6 +224,7 @@ export async function commitStoryTurn(
     userName,
     ...text,
     ...(mvuCommands.length ? { mvuCommands } : {}),
+    ...(postureExtraction.posture ? { posture: postureExtraction.posture } : {}),
     thought: args.thought ?? undefined,
     memorySummary: text.memorySummary || args.summary?.trim() || undefined,
     statsSnapshot: { ...st },

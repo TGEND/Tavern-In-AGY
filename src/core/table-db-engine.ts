@@ -3,7 +3,8 @@ import {
   countStoryOrdinals,
   extractAnalyzerBodyContent,
 } from './analyzer-engine.js';
-import type { StoryTurn } from './types.js';
+import { getActivePromptSet, normalizeDshTavernCompat } from './dsh-feature-center.js';
+import type { StoryTurn, TavernConfig } from './types.js';
 import type {
   StoryTableDatabaseState,
   TableDatabaseConfig,
@@ -404,6 +405,16 @@ export interface TableUpdatePromptBundle {
   floorsLabel: string;
 }
 
+function getCustomTableUpdatePrompt(config: TavernConfig | undefined): string {
+  if (!config?.dshTavernCompat) return '';
+  const compat = normalizeDshTavernCompat(config.dshTavernCompat);
+  if (!compat.enabled) return '';
+  const prompts = getActivePromptSet(compat).prompts;
+  if (!Object.prototype.hasOwnProperty.call(prompts, 'agy-table-db-update')) return '';
+  const text = prompts['agy-table-db-update'];
+  return typeof text === 'string' ? text.trim() : '';
+}
+
 export function buildTableUpdatePrompt(params: {
   state: StoryTableDatabaseState;
   group: TableUpdatePlanGroup;
@@ -412,8 +423,9 @@ export function buildTableUpdatePrompt(params: {
   charName: string;
   userName: string;
   cardSummary?: string;
+  config?: TavernConfig;
 }): TableUpdatePromptBundle {
-  const { state, group, openingGreeting, turns, charName, userName, cardSummary } = params;
+  const { state, group, openingGreeting, turns, charName, userName, cardSummary, config } = params;
   const targetSheets = group.sheetKeys
     .map((k) => state.sheets[k])
     .filter((s): s is TableSheet => Boolean(s));
@@ -445,7 +457,7 @@ export function buildTableUpdatePrompt(params: {
     userName,
   });
 
-  const systemPrompt = [
+  const baseSystemPrompt = [
     '你是结构化剧情记忆数据库整理助手。你的唯一职责是根据最新剧情增量，输出精确的表格编辑指令以更新下方数据表。',
     '严格遵循以下输出协议：',
     '1. 仅输出一个 `<tableEdit><!-- ... --></tableEdit>` 块，不要输出任何剧情续写、闲聊或多余解释。',
@@ -457,6 +469,10 @@ export function buildTableUpdatePrompt(params: {
     '4. 标注 `[LOCKED]` 的行绝对禁止 `updateRow` 或 `deleteRow`。',
     '5. 字符串内换行请使用 `\\n`，避免非法反斜杠转义，确保对象为合法 JSON。',
   ].join('\n');
+  const customUpdateInstruction = getCustomTableUpdatePrompt(config);
+  const systemPrompt = customUpdateInstruction
+    ? `${baseSystemPrompt}\n\n[自定义填表指引]\n${customUpdateInstruction}`
+    : baseSystemPrompt;
 
   const userParts: string[] = [];
   if (cardSummary?.trim()) {

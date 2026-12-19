@@ -42,6 +42,27 @@
 - 修复导入/切换存档后 `session.turnCount` 未同步的问题。
 - 当前本机存档已从 DSH Tavern 补回可恢复的候选行动（原程序只保留最近约 30 个候选任务，更早的已清理）。
 
+### 6. DSH 功能中心与提示词库
+- 顶部新增「功能中心」页签，包含四个子页：**功能开关 / 提示词库 / Guide 与写作 Skill / 导入导出**。
+- 15 项功能开关（12 个布尔 + 3 个下拉），按核心写作、候选项、文风与姿势、记忆与压缩、生图、界面交互分组；均为真实接线（详见 [DSH-FEATURE-CENTER.md](DSH-FEATURE-CENTER.md)）。
+  - 核心写作：`storyPrompt`、`systemAppend`、`guides`、`writingSkills`、`writerCommitMode`。
+  - 候选项：`autoOptions`、`candidateRegeneration`、`candidateDismissMode`（选择一项后收起 / 发送后收起）。
+  - 文风与姿势：`styleReference`（含范文样本）、`posture`（正文末尾 `<posture>` 提取到 `StoryTurn.posture` 并在状态栏显示「当前姿势 / 位置」）。
+  - 记忆与压缩：`storyCompaction`（仅自定义 `story-compaction` 时追加，避免默认重复占 token）。
+  - 生图：`sceneImages`（与 `config.imageGeneration.enabled` 双向同步；关闭后隐藏场景图页签）。
+  - 界面交互：`dialogueBubbles`（正文气泡阅读样式）、`longPressSendRegenerate`（长按发送 1 秒重 Roll 当前楼）、`statusBarMode`。
+- 33 条提示词：24 条 DSH `prompts/*.md` 原文 + 9 条应用提示词（`agy-auto-options`、`agy-candidate-regeneration`、`agy-memory-summary`、`agy-posture-instruction`、`agy-plot-planner`、`agy-table-db-update`、`agy-scene-image-prompt`、`agy-guide-injection`、`agy-writing-skill-injection`）。
+- 多套提示词方案：新建/复制/重命名/删除/切换；列表支持搜索、分组筛选、恢复默认、自定义标记与字数统计。
+- Guide 与写作 Skill 管理：增删改、启用开关、关键词按逗号/中文逗号/换行解析；文风联想范文样本可编辑。
+- 导入导出：
+  - 从本机 DSH 安装目录读取 `prompts/*.md`（可用 `DSH_TAVERN_PROMPTS_DIR` 指定目录，只读不写 DSH）；
+  - 支持 DSH `promptOverrides`、`systemPrompts`、`candidateDismissMode`、`candidateAutoGenerate`、`systemAppendEnabled`、`backgroundTasks`（posture/styleReference）等设置对象；
+  - 支持 `{ prompts: {...} }`、纯提示词映射、本插件导出包、部分 `guides/writingSkills/features`；
+  - 合并导入/覆盖导入；导出完整 JSON（可复制或下载）。
+- 写入上下文的关键提示词：`story`、`system-append`、`style-reference-*`、`agy-guide-injection`、`agy-writing-skill-injection`、`agy-posture-instruction`、`agy-memory-summary`、`story-compaction`（自定义时）、`agy-auto-options`、`agy-candidate-regeneration`、`agy-plot-planner`（自定义时追加）、`agy-table-db-update`（自定义时追加）。
+- 未接入当前管线的 DSH 提示词（角色卡工作台/剧本/精修/气泡/电话/骰子等）仍完整保存在提示词库中，可编辑、导入、导出，供兼容预设或后续模块使用。
+- 提示词接线细节、支持格式与边界见 [DSH-FEATURE-CENTER.md](DSH-FEATURE-CENTER.md)。
+
 ## 安装 / 换电脑复用
 
 要求：Node.js 18+、Git、Antigravity。场景生图另需本机有 ComfyUI（可选，不装也能用其余功能）。
@@ -91,22 +112,26 @@ Windows 下插件默认数据目录：
 - `statusBarMode`: `sidebar`（默认）/ `latest` / `all` / `off`
 - `autoOptionsInReply`: `true`（默认）/ `false`
 - `imageGeneration`: 本地 ComfyUI 生图设置（见上）
+- `dshTavernCompat`: DSH 功能中心配置（`enabled`、`features`、`promptSets`、`activePromptSetId`、`guides`、`writingSkills`、`styleReferenceSample`、`importedFrom`、`updatedAt`）；通常由「功能中心」页签维护，保存时会同步 `autoOptionsInReply` / `imageGeneration.enabled` / `statusBarMode` / `writerCommitMode`。
 
 旧 `config.json` 无需手动迁移，未填字段按默认值处理。
 
 ## 验证
 
 - `npx tsc --noEmit -p tsconfig.json`：通过
-- `npm test`：47 个测试文件、427 个测试通过，1 个 opt-in live 测试跳过（共 428）
-- `npm run build`：通过（单文件 UI 约 1.71 MB）
+- `npm test`：50 个测试文件、469 个测试通过，1 个 opt-in live 测试跳过（共 470）
+- `npm run build`：通过（单文件 UI 约 1.82 MB）
 - 实际本机 ComfyUI live 测试：用 DSH 的 Anima workflow 成功生成并落盘（`tests/scene-image.test.ts` 里有 `TAVERN_COMFY_LIVE=1` 的跳过测试）
 - MCP 实测：`story_app_fork_slot` → 切回 → `story_app_delete_branch_slot` 清理通过；`story_app_generate_scene_image` / `list` / `get` / `delete` 通过
-- CDP 实机截图：右侧状态面板、场景图页（含生成图）、分支树面板、候选面板重新生成按钮、楼层分支按钮均正常渲染
+- CDP 实机验证：右侧状态面板、场景图页（含生成图）、分支树面板、候选面板重新生成按钮、楼层分支按钮均正常渲染
+- DSH 功能中心 CDP 实机验证：功能中心页签与四个子页渲染正常；通过界面编辑 `story` 提示词并保存 → 写入 `dshTavernCompat.promptSets[0].prompts.story`，恢复默认后覆盖清除；通过界面 `合并导入` JSON 提示词 → 写入生效并显示统计，`覆盖导入` `{}` → 恢复默认；开关「对话气泡」→ 保存 → `config.imageGeneration` / `dshTavernCompat` 同步且 `.play-layout.dialogue-bubbles-on` 生效，再次关闭保存恢复
 
 ## 已知边界
 
 - 场景图目前按楼层手动/重新生成触发；没有实现自动每轮生图，也没有角色立绘差分图库。
 - 分支树按存档 slot 管理（`default` 为根，分支是新 slot）；不支持在同一 slot 内以树形 UI 任意删除中间节点。
 - 手动重新生成候选项依赖 Antigravity 主对话执行 `/rp options`，会消耗一次主模型请求；若主 agent 未按要求调用工具，它会超时并在状态栏提示稍后刷新。
-- 后台 posture/ledger 任务、DSH 的“本局设置”完整侧栏页签仍属后续阶段。
+- 后台 posture/ledger 任务尚未移植：姿势状态由写作模型在正文末尾输出 `<posture>` 后由本地钩子提取（前台结算）；DSH 的剧情账本后台任务、角色设计、世界书筛查后台任务、DSH 完整“本局设置”页签仍属后续阶段。
+- DSH 的模型槽位选择、剧本模式、精修 Agent、角色卡工作台 Agent、电话/气泡解析器、TTS/舞台/音效、立绘资产库与模型供应商设置依赖 DSH 宿主，目前只保留对应提示词（可编辑/导入导出）与已有近似能力，不是完整运行时移植。
 - DSH 候选行动只在最近约 30 个任务内可恢复；更早楼层没有数据时无法凭空补回。
+- 提示词库中未接入当前管线的 DSH 提示词仍然可以编辑与导入导出，但修改后不会自动影响当前正文/候选/生图流程（详见 [DSH-FEATURE-CENTER.md](DSH-FEATURE-CENTER.md)）。

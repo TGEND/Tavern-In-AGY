@@ -9,6 +9,7 @@ import {
 } from '../core/plot-planner.js';
 import { TavernStorage } from '../core/storage.js';
 import { StoryLogStore, resolveStoryKey } from '../core/story-log.js';
+import { getActivePromptSet, normalizeDshTavernCompat } from '../core/dsh-feature-center.js';
 import {
   appendTableDbLog,
   applyTableEditCommands,
@@ -56,7 +57,17 @@ const DEFAULT_SESSION_ID = 'default';
 const JOB_TTL_MS = 1_800_000;
 const PLOT_PLAN_TTL_MS = 300_000;
 
-export const TABLE_DB_TRIGGER_PLACEHOLDER = '第 #记忆库 · 执行结构化记忆填表';
+function getCustomDshPromptOverride(config: TavernConfig, id: string): string {
+  if (!config.dshTavernCompat) return '';
+  const compat = normalizeDshTavernCompat(config.dshTavernCompat);
+  if (!compat.enabled) return '';
+  const prompts = getActivePromptSet(compat).prompts;
+  if (!Object.prototype.hasOwnProperty.call(prompts, id)) return '';
+  const text = prompts[id];
+  return typeof text === 'string' ? text.trim() : '';
+}
+
+const TABLE_DB_TRIGGER_PLACEHOLDER = '第 #记忆库 · 执行结构化记忆填表';
 const TABLE_DB_TRIGGER_RE = /^第\s*#记忆库\s*·\s*执行结构化记忆填表$/;
 
 export function isTableDbTriggerPlaceholder(text: string): boolean {
@@ -459,6 +470,7 @@ export async function runExternalApiTableDbGroups(
       charName: params.card.name,
       userName,
       cardSummary: [params.card.description, params.card.scenario].filter(Boolean).join('\n'),
+      config,
     });
 
     try {
@@ -596,6 +608,7 @@ export function buildTableDbSubagentJobPrompt(
     charName: card.name,
     userName: config.userName || 'User',
     cardSummary: [card.description, card.scenario].filter(Boolean).join('\n'),
+    config,
   });
 
   const commitContract = [
@@ -861,7 +874,7 @@ function assemblePlotPromptFromStorage(
     ? storage.getChatAnalysisLorebook(params.storyKey)
     : null;
 
-  return buildPlotPlannerPrompt({
+  const prompt = buildPlotPlannerPrompt({
     config: plotCfg,
     userInput: params.userInput,
     card: params.card,
@@ -872,6 +885,12 @@ function assemblePlotPromptFromStorage(
     hasChronicleCodes,
     rubyArchiveLorebook,
   });
+  const customPlotInstruction = getCustomDshPromptOverride(config, 'agy-plot-planner');
+  if (!customPlotInstruction) return prompt;
+  return {
+    ...prompt,
+    systemPrompt: `${prompt.systemPrompt}\n\n[自定义规划指引]\n${customPlotInstruction}`,
+  };
 }
 
 export async function runExternalApiPlotPlan(

@@ -30,6 +30,8 @@ interface TavernStatusSidebarProps {
   charWorldbookName?: string | null;
   /** Optional scene/CG gallery rendered in a sibling sidebar tab. */
   scenePanel?: React.ReactNode;
+  /** Latest extracted <posture> state for this turn. */
+  posture?: string;
 }
 
 interface StatusView {
@@ -85,6 +87,7 @@ export function TavernStatusSidebar({
   worldbookNames,
   charWorldbookName,
   scenePanel,
+  posture,
 }: TavernStatusSidebarProps) {
   const [selected, setSelected] = useState('');
   const [refreshCount, setRefreshCount] = useState(0);
@@ -181,6 +184,12 @@ export function TavernStatusSidebar({
               : activeView && <span className="play-status-single-title">{activeView.title}</span>}
           </div>
           <div className="play-status-body">
+            {posture && (
+              <div className="play-status-posture" aria-label="当前姿势状态">
+                <strong>当前姿势 / 位置</strong>
+                <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{posture}</div>
+              </div>
+            )}
             {activeView ? (
               <FloorRenderer
                 key={frameKey}

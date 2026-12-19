@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StoryLogStore, resolveStoryKey } from '../core/story-log.js';
 import type { TavernStorage } from '../core/storage.js';
+import {
+  getActivePromptSet,
+  getEnabledDshGuides,
+  isDshFeatureEnabled,
+  normalizeDshTavernCompat,
+} from '../core/dsh-feature-center.js';
 import type { StoryOption, StoryTurn, TavernConfig } from '../core/types.js';
 
 /** MCP server name used by `call_mcp_tool`. */
@@ -12,9 +18,49 @@ export const REGENERATE_OPTIONS_TOOL_NAME = 'story_replace_options';
 const MAX_OPTIONS = 8;
 const MAX_NARRATIVE_CHARS = 4000;
 const MAX_USER_INPUT_CHARS = 2000;
+const MAX_GUIDE_CHARS = 4000;
+const MAX_GUIDES = 30;
+const MAX_GUIDE_NAME_CHARS = 200;
 
 /** `/rp options` | `/rp option` | `/rp choices` | `/rp choice` | `/rp 选项` (+ optional guidance). */
 const REGENERATE_OPTIONS_RE = /^\/rp\s+(options?|choices?|选项)(?:\s+([\s\S]+))?$/i;
+
+function truncateText(text: string, maxChars: number): string {
+  const value = text.trim();
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+function getCustomDshPromptOverride(config: TavernConfig, id: string): string {
+  const compat = normalizeDshTavernCompat(config.dshTavernCompat);
+  if (!compat.enabled) return '';
+  const prompts = getActivePromptSet(compat).prompts;
+  if (!Object.prototype.hasOwnProperty.call(prompts, id)) return '';
+  const value = prompts[id];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function buildCandidateGuidesBlock(config: TavernConfig): string {
+  if (!isDshFeatureEnabled(config, 'guides')) return '';
+  const guides = getEnabledDshGuides(config).slice(0, MAX_GUIDES);
+  if (guides.length === 0) return '';
+  const lines = guides.map((guide) => {
+    const name = truncateText(guide.name || '指南', MAX_GUIDE_NAME_CHARS);
+    const content = truncateText(guide.content || '', MAX_GUIDE_CHARS);
+    return `- 【${name}】${content}`;
+  });
+  return `[本局 Guides]\n${lines.join('\n')}`;
+}
+
+function renderCustomCandidatePrompt(
+  template: string,
+  turnId: string,
+  guidance: string,
+): string {
+  return template
+    .replace(/\{\{turnId\}\}/gi, () => turnId)
+    .replace(/\{\{guidance\}\}/gi, () => guidance);
+}
 
 export interface RegenerateOptionsCommand {
   /** Everything after the command keyword, trimmed. Empty when omitted. */
@@ -183,6 +229,9 @@ export function buildCandidateRegenerationPrompt(
   args?: { guidance?: string; turnId?: string },
 ): { ok: true; prompt: string; turnId: string; turnIndex: number } | { ok: false; error: string } {
   const config = storage.getConfig();
+  if (!isDshFeatureEnabled(config, 'candidateRegeneration')) {
+    return { ok: false, error: '候选项重新生成已关闭' };
+  }
   const storyKey = getActiveStoryKey(config);
   const storyLog = new StoryLogStore(storage.rootDir);
   const turns = storyLog.readTurns(storyKey);
@@ -221,10 +270,11 @@ export function buildCandidateRegenerationPrompt(
     ? savedOptions.map(formatOptionLine).join('\n')
     : '（当前没有已保存的候选项）';
 
-  const lines = [
-    '[Story Director · Candidate Regeneration]',
-    'The user sent a manual OOC command to regenerate candidate actions for the current story floor. This is NOT story input: do NOT continue the story, do NOT write narrative prose, do NOT dispatch any subagent (writer/analyzer), and do NOT use `<wave_options>` (or any正文输出方式) to output options.',
-    '',
+  const customRegeneration = getCustomDshPromptOverride(config, 'agy-candidate-regeneration');
+  const candidateStoryPreference = getCustomDshPromptOverride(config, 'candidate-story');
+  const guidesBlock = buildCandidateGuidesBlock(config);
+
+  const contextLines = [
     '[Story Context]',
     `角色卡（charName）: ${cardName}`,
     `玩家名（userName）: ${userName}`,
@@ -239,23 +289,54 @@ export function buildCandidateRegenerationPrompt(
     '[最新正文（最新部分）]',
     narrativeBlock,
     '[/最新正文]',
-    '',
-    '[Task]',
-    '只为本轮生成 4-6 条候选行动：必须紧贴上面的最新正文，且各选项彼此差异明显。每条候选项使用 `type` 标注类型：`"action"` = 普通行动，`"scene"` = 场景/镜头变化；用 `text` 写候选行动内容（简洁、可直接作为玩家下一条输入）。可以给 `label` 作简短标题，但不是必需。',
-    '',
-    '必须通过 call_mcp_tool 一次性提交（不要用正文输出候选项，不要使用 `<wave_options>`）：',
-    formatCallMcpToolExample(target.turnId),
-    '',
-    '提交规则（必须遵守）:',
-    `1. turnId 必须原样使用 "${target.turnId}"，不要编造或改动；只生成 4-6 条、最多 8 条、去重、text 不能为空。`,
-    '2. 除这次 call_mcp_tool 外不要调用任何其他工具；不要重复提交。',
-    '3. 工具成功后只回复 1 行中文（例如“已更新 5 个候选项”），不要附带任何剧情正文。',
-    '4. 若工具报错，只回复一行简短中文说明错误，不要重试，也不要改写正文。',
   ];
+
+  let prompt: string;
+  if (customRegeneration) {
+    const customRendered = renderCustomCandidatePrompt(customRegeneration, target.turnId, guidance);
+    const runtimeLines = [
+      '[候选项重新生成运行时约束]',
+      `目标楼层: #${target.index} (turnId: ${target.turnId})`,
+      '只重新生成本轮候选项，不要续写正文，不要使用 `<wave_options>` 或其他正文输出方式给出选项。',
+      '必须通过 call_mcp_tool 一次性提交（不要用正文输出候选项）：',
+      formatCallMcpToolExample(target.turnId),
+      `- turnId 必须原样使用 "${target.turnId}"，不要编造或改动。`,
+      '- 除这次 call_mcp_tool 外不要调用任何其他工具；不要重复提交。',
+      '- 工具成功后只回复 1 行中文（例如“已更新 5 个候选项”）；若工具报错，只回复一行简短中文说明错误，不要重试，也不要改写正文。',
+    ];
+    prompt = [customRendered, contextLines.join('\n'), runtimeLines.join('\n')].join('\n\n');
+  } else {
+    const lines = [
+      '[Story Director · Candidate Regeneration]',
+      'The user sent a manual OOC command to regenerate candidate actions for the current story floor. This is NOT story input: do NOT continue the story, do NOT write narrative prose, do NOT dispatch any subagent (writer/analyzer), and do NOT use `<wave_options>` (or any正文输出方式) to output options.',
+      '',
+      ...contextLines,
+      '',
+      '[Task]',
+      '只为本轮生成 4-6 条候选行动：必须紧贴上面的最新正文，且各选项彼此差异明显。每条候选项使用 `type` 标注类型：`"action"` = 普通行动，`"scene"` = 场景/镜头变化；用 `text` 写候选行动内容（简洁、可直接作为玩家下一条输入）。可以给 `label` 作简短标题，但不是必需。',
+      '',
+      '必须通过 call_mcp_tool 一次性提交（不要用正文输出候选项，不要使用 `<wave_options>`）：',
+      formatCallMcpToolExample(target.turnId),
+      '',
+      '提交规则（必须遵守）:',
+      `1. turnId 必须原样使用 "${target.turnId}"，不要编造或改动；只生成 4-6 条、最多 8 条、去重、text 不能为空。`,
+      '2. 除这次 call_mcp_tool 外不要调用任何其他工具；不要重复提交。',
+      '3. 工具成功后只回复 1 行中文（例如“已更新 5 个候选项”），不要附带任何剧情正文。',
+      '4. 若工具报错，只回复一行简短中文说明错误，不要重试，也不要改写正文。',
+    ];
+    prompt = lines.join('\n');
+  }
+
+  if (candidateStoryPreference) {
+    prompt += `\n\n[候选项偏好补充]\n${candidateStoryPreference}`;
+  }
+  if (guidesBlock) {
+    prompt += `\n\n${guidesBlock}`;
+  }
 
   return {
     ok: true,
-    prompt: lines.join('\n'),
+    prompt,
     turnId: target.turnId,
     turnIndex: target.index,
   };

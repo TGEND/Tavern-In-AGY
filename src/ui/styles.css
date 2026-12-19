@@ -1881,3 +1881,25 @@ body {
   padding: 2px 6px;
   font-size: 11px;
 }
+
+/* DSH-compatible dialogue bubble mode (feature center toggle) */
+.play-layout.dialogue-bubbles-on .story-prose p {
+  margin: 0.38em 0;
+  padding: 0.38em 0.72em;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.055);
+}
+.play-layout.dialogue-bubbles-on .story-prose p:empty { display: none; }
+
+/* Latest <posture> state card in the status sidebar */
+.play-status-posture {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text, #e6e6e6);
+}

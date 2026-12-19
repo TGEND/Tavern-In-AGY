@@ -22,10 +22,21 @@ import {
   mergeInitVarDefaults,
 } from './mvu-engine.js';
 import { renderEjsTemplate } from './ejs-engine.js';
-import { buildMemoryPromptInstruction } from './memory-engine.js';
+import { buildMemoryPromptInstruction, resolveMemoryPluginConfig } from './memory-engine.js';
 import { buildBopomofoFilterHint, filterSensitiveWordsToBopomofo } from './bopomofo-filter.js';
 import { buildPromptPaddingBlock } from './prompt-padding.js';
 import { resolveStoryKey } from './story-log.js';
+import {
+  getActivePromptSet,
+  getEnabledDshGuides,
+  getMatchedDshWritingSkills,
+  isDshFeatureEnabled,
+  normalizeDshTavernCompat,
+  resolveDshPrompt,
+  type DshGuide,
+  type DshTavernCompatConfig,
+  type DshWritingSkill,
+} from './dsh-feature-center.js';
 
 export function hashText(text: string): string {
   return crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
@@ -100,6 +111,157 @@ export function splitIntoInjectChunks(text: string, maxBytes = 20480): string[] 
   return chunks;
 }
 
+const MAX_DSH_GUIDE_CHARS = 4000;
+const MAX_DSH_GUIDES = 30;
+const MAX_DSH_SKILL_CHARS = 8000;
+const MAX_DSH_SKILLS = 12;
+const MAX_DSH_SKILL_DESCRIPTION_CHARS = 1000;
+const MAX_DSH_NAME_CHARS = 200;
+
+function truncateDshText(text: string, maxChars: number): string {
+  const value = text.trim();
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+function hasOwnDshPrompt(prompts: Record<string, string>, id: string): boolean {
+  return Object.prototype.hasOwnProperty.call(prompts, id);
+}
+
+/** Returns the active prompt-set override only when the compatibility layer is enabled and the user customized it. */
+function getCustomDshPromptOverride(compat: DshTavernCompatConfig, id: string): string {
+  if (!compat.enabled) return '';
+  const prompts = getActivePromptSet(compat).prompts;
+  if (!hasOwnDshPrompt(prompts, id)) return '';
+  const value = prompts[id];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function renderDshListTemplate(template: string, placeholder: string, lines: string[]): string {
+  const list = lines.filter((line) => line.trim().length > 0).join('\n');
+  if (!list) return '';
+  const tpl = template.trim();
+  if (!tpl) return list;
+  if (tpl.includes(placeholder)) return tpl.split(placeholder).join(list);
+  return `${tpl}\n${list}`;
+}
+
+function formatDshGuideLine(guide: DshGuide): string {
+  const name = truncateDshText(guide.name || '指南', MAX_DSH_NAME_CHARS);
+  const content = truncateDshText(guide.content || '', MAX_DSH_GUIDE_CHARS);
+  return `- 【${name}】${content}`;
+}
+
+function formatDshSkillItem(skill: DshWritingSkill): string {
+  const name = truncateDshText(skill.name || '写作 Skill', MAX_DSH_NAME_CHARS);
+  const description = truncateDshText(skill.description || '', MAX_DSH_SKILL_DESCRIPTION_CHARS);
+  const content = truncateDshText(skill.content || '', MAX_DSH_SKILL_CHARS);
+  const header = description ? `- 【${name}】${description}` : `- 【${name}】`;
+  return `${header}\n${content}`;
+}
+
+function buildDshGuidesBlock(config: TavernConfig): string {
+  if (!isDshFeatureEnabled(config, 'guides')) return '';
+  const guides = getEnabledDshGuides(config).slice(0, MAX_DSH_GUIDES);
+  if (guides.length === 0) return '';
+  const lines = guides.map(formatDshGuideLine);
+  return renderDshListTemplate(resolveDshPrompt(config, 'agy-guide-injection'), '{{guides}}', lines);
+}
+
+function buildDshWritingSkillsBlock(config: TavernConfig, contextText: string): string {
+  if (!isDshFeatureEnabled(config, 'writingSkills')) return '';
+  const skills = getMatchedDshWritingSkills(config, contextText).slice(0, MAX_DSH_SKILLS);
+  if (skills.length === 0) return '';
+  const lines = skills.map(formatDshSkillItem);
+  return renderDshListTemplate(resolveDshPrompt(config, 'agy-writing-skill-injection'), '{{skills}}', lines);
+}
+
+function buildDshStyleReferenceBlock(config: TavernConfig, compat: DshTavernCompatConfig): string {
+  if (!isDshFeatureEnabled(config, 'styleReference')) return '';
+  const blocks: string[] = [];
+  const recall = resolveDshPrompt(config, 'style-reference-recall').trim();
+  if (recall) {
+    blocks.push(
+      [
+        '[文风联想选段要求]',
+        '（本环境没有 style_reference_submit 工具：直接在内部完成联想并据此写正文，不要调用工具）',
+        recall,
+      ].join('\n'),
+    );
+  }
+  const supplement = resolveDshPrompt(config, 'style-reference').trim();
+  if (supplement) {
+    blocks.push(`[文风联想正文补充]\n${supplement}`);
+  }
+  const sample = compat.styleReferenceSample.trim();
+  if (sample) {
+    blocks.push(`[文风参考样本]\n${sample}`);
+  }
+  return blocks.join('\n\n');
+}
+
+function buildDshPostureBlock(config: TavernConfig): string {
+  if (!isDshFeatureEnabled(config, 'posture')) return '';
+  // Deliberately only inject agy-posture-instruction; DSH posture-settlement depends on a tool this host lacks.
+  return resolveDshPrompt(config, 'agy-posture-instruction').trim();
+}
+
+function buildDshWritingContextBlocks(
+  config: TavernConfig,
+  compat: DshTavernCompatConfig,
+  contextText: string,
+): string[] {
+  const blocks: string[] = [];
+  const guides = buildDshGuidesBlock(config);
+  if (guides) blocks.push(guides);
+  const skills = buildDshWritingSkillsBlock(config, contextText);
+  if (skills) blocks.push(skills);
+  const styleReference = buildDshStyleReferenceBlock(config, compat);
+  if (styleReference) blocks.push(styleReference);
+  const posture = buildDshPostureBlock(config);
+  if (posture) blocks.push(posture);
+  return blocks;
+}
+
+function buildDshLeadingPrompts(config: TavernConfig): {
+  systemAppend: string;
+  storyPrompt: string;
+} {
+  const systemAppend = isDshFeatureEnabled(config, 'systemAppend')
+    ? resolveDshPrompt(config, 'system-append').trim()
+    : '';
+  const storyPrompt = isDshFeatureEnabled(config, 'storyPrompt')
+    ? resolveDshPrompt(config, 'story').trim()
+    : '';
+  return { systemAppend, storyPrompt };
+}
+
+function buildDshAwareMemoryContract(
+  config: TavernConfig,
+  tableDbEnabled: boolean,
+  compat: DshTavernCompatConfig,
+): string {
+  const override = getCustomDshPromptOverride(compat, 'agy-memory-summary');
+  if (!override) {
+    return buildMemoryPromptInstruction(config.memoryPlugin, { tableDbEnabled });
+  }
+  if (config.memoryPlugin?.enabled === false) return '';
+  const memoryCfg = resolveMemoryPluginConfig(config.memoryPlugin);
+  if (memoryCfg.longTermMode === 'table_db_takeover' && tableDbEnabled) return '';
+  const rendered = override.replace(/\{\{length\}\}/gi, String(memoryCfg.summaryLengthHint));
+  return `[Memory Summary Contract]\n${rendered}`;
+}
+
+function buildDshStoryCompactionBlock(
+  config: TavernConfig,
+  compat: DshTavernCompatConfig,
+): string {
+  if (!isDshFeatureEnabled(config, 'storyCompaction')) return '';
+  const override = getCustomDshPromptOverride(compat, 'story-compaction');
+  if (!override) return '';
+  return `[上下文压缩补充指引]\n${override}`;
+}
+
 export function formatCompactState(state: LiveCharacterState, charName: string): string {
   const lines: string[] = [`[Live RP State · ${charName}]`];
   if (state.timeOfDay) lines.push(`- Time: ${state.timeOfDay}`);
@@ -165,6 +327,8 @@ export function assembleSessionStart(params: {
   } = params;
   const allBooks = card.embeddedLorebook ? [card.embeddedLorebook, ...lorebooks] : lorebooks;
   const userName = config.userName || 'User';
+  const dshCompat = normalizeDshTavernCompat(config.dshTavernCompat);
+  const dshLeading = buildDshLeadingPrompts(config);
 
   // Resolve active opening greeting (0 = firstMessage, 1..N = alternateGreetings)
   const activeSlot = config.activeChatSlots?.[card.id] || 'default';
@@ -361,6 +525,12 @@ export function assembleSessionStart(params: {
     parts.push(`[Author's Note]\n${renderText(config.authorsNote.trim())}`);
   }
 
+  // DSH compat: guides -> matched writing skills -> style-reference -> posture instruction.
+  const dshSkillContext = [trimmedCurrentUserInput, ...(recentTurnTexts ?? [])].join('\n');
+  for (const block of buildDshWritingContextBlocks(config, dshCompat, dshSkillContext)) {
+    parts.push(block);
+  }
+
   // Optional QRF pre-generation plot guidance (only present when Plot Planner ran for this turn)
   if (plotPlanText && plotPlanText.trim()) {
     parts.push(`[Director Plot Guidance]\n${plotPlanText.trim()}`);
@@ -382,12 +552,18 @@ export function assembleSessionStart(params: {
   }
 
   // Optional Memory Plugin contract: instruct the model to append a concise ~200-char <memory_summary>
-  const memoryContract = buildMemoryPromptInstruction(config.memoryPlugin, {
-    tableDbEnabled: Boolean(tableDbEnabled),
-  });
+  const memoryContract = buildDshAwareMemoryContract(
+    config,
+    Boolean(tableDbEnabled),
+    dshCompat,
+  );
   session.memoryContractInjected = Boolean(memoryContract);
   if (memoryContract) {
     parts.push(memoryContract);
+  }
+  const storyCompactionBlock = buildDshStoryCompactionBlock(config, dshCompat);
+  if (storyCompactionBlock) {
+    parts.push(storyCompactionBlock);
   }
 
   const usePlainTextStopDelivery =
@@ -415,10 +591,29 @@ export function assembleSessionStart(params: {
     assembledContent,
     config.sensitiveWordFilter,
   );
+  const filteredSystemAppend = filterSensitiveWordsToBopomofo(
+    dshLeading.systemAppend,
+    config.sensitiveWordFilter,
+  );
+  const filteredStoryPrompt = filterSensitiveWordsToBopomofo(
+    dshLeading.storyPrompt,
+    config.sensitiveWordFilter,
+  );
+  const totalFilterHits =
+    filteredContent.hitCount + filteredSystemAppend.hitCount + filteredStoryPrompt.hitCount;
   const bopomofoHint =
-    filteredContent.hitCount > 0 ? buildBopomofoFilterHint(config.sensitiveWordFilter) : '';
+    totalFilterHits > 0 ? buildBopomofoFilterHint(config.sensitiveWordFilter) : '';
   const paddingBlock = buildPromptPaddingBlock(config.promptPadding).block;
-  const systemMessage = [paddingBlock, filteredContent.text, bopomofoHint, deliveryBlock]
+  // DSH system-append must precede the padding prefix; storyPrompt stays right after both,
+  // ahead of preset/card/worldbook blocks. Neither block is ever duplicated inside one assembly.
+  const systemMessage = [
+    filteredSystemAppend.text,
+    paddingBlock,
+    filteredStoryPrompt.text,
+    filteredContent.text,
+    bopomofoHint,
+    deliveryBlock,
+  ]
     .filter((p) => p.trim().length > 0)
     .join('\n\n---\n\n');
 
@@ -471,6 +666,8 @@ export function assemblePreInvocation(params: {
 
   const statData = { ...(session.statData ?? {}) };
   const userName = config.userName || 'User';
+  const dshCompat = normalizeDshTavernCompat(config.dshTavernCompat);
+  const dshLeading = buildDshLeadingPrompts(config);
 
   const lastUserMessage = recentMessages[recentMessages.length - 1] ?? '';
   const lastCharMessage = recentMessages.length >= 2 ? recentMessages[recentMessages.length - 2] ?? '' : '';
@@ -501,6 +698,11 @@ export function assemblePreInvocation(params: {
   const renderText = (raw: string): string => evaluateMacros(ejsRender(raw), ctx);
 
   const parts: string[] = [];
+
+  // DSH story prompt stays first (after system-append, which is prepended at final assembly).
+  if (dshLeading.storyPrompt) {
+    parts.push(dshLeading.storyPrompt);
+  }
 
   // L2: Dynamic World Info with cooldown deduplication
   const scan = scanLorebooks(allBooks, {
@@ -547,12 +749,25 @@ export function assemblePreInvocation(params: {
     injectedState = true;
   }
 
+  // DSH compat: guides -> matched writing skills -> style-reference -> posture instruction.
+  for (const block of buildDshWritingContextBlocks(
+    config,
+    dshCompat,
+    recentMessages.join('\n'),
+  )) {
+    parts.push(block);
+  }
+
   // L3c: If memory plugin was toggled on mid-session (non-director mode), inject contract once
-  const memContract = buildMemoryPromptInstruction(config.memoryPlugin, {
-    tableDbEnabled: Boolean(tableDbEnabled),
-  });
+  const memContract = buildDshAwareMemoryContract(
+    config,
+    Boolean(tableDbEnabled),
+    dshCompat,
+  );
   if (memContract && !session.memoryContractInjected) {
     parts.push(memContract);
+    const storyCompactionBlock = buildDshStoryCompactionBlock(config, dshCompat);
+    if (storyCompactionBlock) parts.push(storyCompactionBlock);
     session.memoryContractInjected = true;
   } else if (!memContract && session.memoryContractInjected) {
     session.memoryContractInjected = false;
@@ -567,11 +782,19 @@ export function assemblePreInvocation(params: {
 
   const rawPreMessage = parts.filter(Boolean).join('\n\n');
   const filteredPre = filterSensitiveWordsToBopomofo(rawPreMessage, config.sensitiveWordFilter);
+  const filteredSystemAppend = filterSensitiveWordsToBopomofo(
+    dshLeading.systemAppend,
+    config.sensitiveWordFilter,
+  );
   const preBopomofoHint =
-    filteredPre.hitCount > 0 ? buildBopomofoFilterHint(config.sensitiveWordFilter) : '';
+    filteredPre.hitCount + filteredSystemAppend.hitCount > 0
+      ? buildBopomofoFilterHint(config.sensitiveWordFilter)
+      : '';
 
   return {
-    systemMessage: [filteredPre.text, preBopomofoHint].filter(Boolean).join('\n\n'),
+    systemMessage: [filteredSystemAppend.text, filteredPre.text, preBopomofoHint]
+      .filter((part) => part.trim().length > 0)
+      .join('\n\n'),
     triggeredLorebookKeys: scan.triggered.map((x) => x.entryKey),
     skippedByCooldown: scan.skippedByCooldown,
     injectedPostHistory,
