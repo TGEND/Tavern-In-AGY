@@ -121,6 +121,28 @@ describe('parseSillyTavernChatJsonl', () => {
     );
   });
 
+  it('imports per-turn candidate choices (including action/scene types)', () => {
+    const lines = [
+      JSON.stringify({ is_user: true, mes: 'Open the gate.' }),
+      JSON.stringify({
+        is_user: false,
+        mes: 'The gate creaks open.',
+        options: [
+          { type: 'action', text: 'Step through cautiously.' },
+          { type: 'scene', text: 'Cut to the moonlit courtyard.' },
+          'Ask who is inside.',
+        ],
+      }),
+    ];
+    const res = parseSillyTavernChatJsonl(lines.join('\n'));
+    expect(res.turns).toHaveLength(1);
+    expect(res.turns[0].options).toEqual([
+      { label: 'action', category: 'action', text: 'Step through cautiously.' },
+      { label: 'scene', category: 'scene', text: 'Cut to the moonlit courtyard.' },
+      { label: '选项 3', category: '行动', text: 'Ask who is inside.' },
+    ]);
+  });
+
   it('persists imported turns cleanly via StoryLogStore.replaceTurns', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tavern-st-import-'));
     try {

@@ -83,6 +83,13 @@ if (typeof window !== 'undefined') {
 const ST_COMPAT_IMAGE_RE =
   /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
 
+function isStatusPanelRegexScript(script: { scriptName?: string; findRegex?: string }): boolean {
+  const name = script.scriptName ?? '';
+  const find = script.findRegex ?? '';
+  return /StatusPlaceHolder|UpdateVariable/i.test(find) ||
+    /状态栏|状态面板|变量同步|变量未更新|行动方式控制台|变量更新校验/.test(name);
+}
+
 function extractLatestImageUrls(text: string): string[] {
   const urls: string[] = [];
   if (!text) return urls;
@@ -196,6 +203,7 @@ interface StoryTurnItem {
   narrative: string;
   displayNarrative?: string;
   memorySummary?: string;
+  options?: WaveOption[];
   statsSnapshot?: {
     location?: string;
     mood?: string;
@@ -242,6 +250,8 @@ interface TavernConfig {
   maxReadingWidth?: number;
   enableRegexBeautify?: boolean;
   unknownTagMode?: 'fold' | 'keep' | 'hide';
+  statusBarMode?: 'latest' | 'all' | 'off';
+  autoOptionsInReply?: boolean;
   authorsNote?: string;
   authorsNoteEnabled?: boolean;
   visibleFloorLimit?: number;
@@ -2256,9 +2266,21 @@ export function AppView() {
     : undefined;
   const enableRegexBeautify = data.config.enableRegexBeautify !== false;
   const unknownTagMode = data.config.unknownTagMode ?? 'fold';
+  const statusBarMode = data.config.statusBarMode ?? 'latest';
   const visibleFloorLimit = Math.max(2, Math.min(200, data.config.visibleFloorLimit ?? 10));
   const currentTurns = data.storyTurns ?? [];
   const allStoryTurns = earlierPage ? [...earlierPage.turns, ...currentTurns] : currentTurns;
+  const latestNarrativeTurn = [...allStoryTurns].reverse().find(t => !t.userOnly);
+  const latestNarrativeTurnId = latestNarrativeTurn?.turnId;
+  const latestQuickOptions: WaveOption[] = pendingSend
+    ? []
+    : (latestNarrativeTurn?.options?.length ? latestNarrativeTurn.options : (data.latestOptions ?? []));
+  const pickOption = (text: string) => {
+    composerTextRef.current = text;
+    setComposerText(text);
+    setStatusMsg('已将选项填入下方输入框');
+    composerRef.current?.focus();
+  };
   let panelNarrative = opening ?? '';
   if (panelScope) {
     for (let i = allStoryTurns.length - 1; i >= 0; i--) {
@@ -2783,6 +2805,10 @@ export function AppView() {
             {visible.fullEntries.map(({ turn: t, includeUserFull }, idx, arr) => {
               const isEditing = editingTurnId === t.turnId;
               const depth = arr.length - 1 - idx;
+              const suppressStatusPanel = statusBarMode === 'off' || (statusBarMode === 'latest' && t.turnId !== latestNarrativeTurnId);
+              const floorRegexScripts = suppressStatusPanel
+                ? (data.activeDisplayRegexScripts ?? []).filter(script => !isStatusPanelRegexScript(script))
+                : (data.activeDisplayRegexScripts ?? []);
               return (
                 <React.Fragment key={t.turnId}>
                   {includeUserFull && (
@@ -2883,11 +2909,13 @@ export function AppView() {
                         displayNarrative={t.displayNarrative}
                         messageId={t.index}
                         depth={depth}
-                        regexScripts={data.activeDisplayRegexScripts ?? []}
+                        regexScripts={floorRegexScripts}
                         enableRegex={enableRegexBeautify}
                         proseBeautifierScripts={activeProseBeautifierScripts}
                         allowSandboxIframe={depth < Math.min(10, recent.fullEntries.length)}
                         unknownTagMode={unknownTagMode}
+                        stripStatusPanel={suppressStatusPanel}
+                        disableStatusPlaceholderSupply={suppressStatusPanel}
                         memorySummary={t.memorySummary}
                         memorySummaryDisplayMode={data.config.memoryPlugin?.summaryDisplayMode ?? 'fold'}
                         charName={activeCard?.name ?? '角色'}
@@ -2898,16 +2926,31 @@ export function AppView() {
                         worldbookNames={frontend?.worldbookNames}
                         charWorldbookName={activeCard?.charWorldbookName || frontend?.charWorldbookName}
                         onSendMessage={sendTextToChat}
-                        onSetInput={(txt) => {
-                          composerTextRef.current = txt;
-                          setComposerText(txt);
-                          setStatusMsg('已将选项填入下方输入框');
-                        }}
+                        onSetInput={pickOption}
                         onUpdateStatData={handleSilentStatUpdate}
                         onGetWorldbook={handleGetWorldbook}
                         onReplaceWorldbook={handleReplaceWorldbook}
                         onMutateMessages={handleMutateMessages}
                       />
+                    )}
+                    {!isEditing && t.turnId !== latestNarrativeTurnId && (t.options?.length ?? 0) > 0 && (
+                      <details className="tx-options-history">
+                        <summary>候选行动 · {t.options!.length} 项</summary>
+                        <div className="tx-options-list">
+                          {t.options!.map((option, optionIndex) => (
+                            <button
+                              key={`${t.turnId}-option-${optionIndex}`}
+                              type="button"
+                              className="tx-option-btn"
+                              title={option.text}
+                              onClick={() => pickOption(option.text)}
+                            >
+                              <span className="tx-option-category">{option.category || option.label || '行动'}</span>
+                              <span className="tx-option-text">{option.text}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </details>
                     )}
                   </div>}
                 </React.Fragment>
@@ -2970,6 +3013,31 @@ export function AppView() {
                 <summary>最近一次副模型返回 · {generationReceipt.status ? `HTTP ${generationReceipt.status}` : '转发工具未返回'} · {generationReceipt.time}</summary>
                 <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{generationReceipt.excerpt || '没有可显示的模型回复正文。'}</div>
               </details>
+            )}
+            <details className="status-hud">
+              <summary>📊 当前状态 · MVU 变量树</summary>
+              <div className="status-hud-body">
+                <MvuTreeView data={data.statData ?? {}} />
+              </div>
+            </details>
+            {latestQuickOptions.length > 0 && (
+              <div className="tx-options-bar" role="group" aria-label="最新候选行动">
+                <span className="tx-options-label">候选行动</span>
+                <div className="tx-options-list">
+                  {latestQuickOptions.map((option, optionIndex) => (
+                    <button
+                      key={`latest-option-${optionIndex}`}
+                      type="button"
+                      className="tx-option-btn"
+                      title={option.text}
+                      onClick={() => pickOption(option.text)}
+                    >
+                      <span className="tx-option-category">{option.category || option.label || '行动'}</span>
+                      <span className="tx-option-text">{option.text}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
             <div className="composer-row">
               <textarea
@@ -4610,6 +4678,44 @@ export function AppView() {
                     <option value="keep">原样保留</option>
                     <option value="hide">静默隐藏</option>
                   </select>
+                </div>
+                <div className="row">
+                  <div>
+                    <div>状态栏/变量面板显示方式</div>
+                    <div className="muted">「仅最新楼」只让最新回复渲染状态栏和变量更新块，历史楼层保持干净，长存档更流畅。</div>
+                  </div>
+                  <select
+                    className="input"
+                    style={{ width: 130, flexShrink: 0 }}
+                    value={statusBarMode}
+                    onChange={(e) =>
+                      callTool('story_app_update_config', {
+                        statusBarMode: e.target.value as 'latest' | 'all' | 'off',
+                      })
+                    }
+                  >
+                    <option value="latest">仅最新楼</option>
+                    <option value="all">每层完整显示</option>
+                    <option value="off">全部隐藏</option>
+                  </select>
+                </div>
+                <div className="row">
+                  <div>
+                    <div>每轮自动生成候选行动</div>
+                    <div className="muted">要求写作子体在正文末尾追加 &lt;wave_options&gt;，钩子会自动拆成可点击选项，不显示原始标签。</div>
+                  </div>
+                  <label className="st-switch">
+                    <input
+                      type="checkbox"
+                      checked={data.config.autoOptionsInReply !== false}
+                      onChange={(e) =>
+                        callTool('story_app_update_config', {
+                          autoOptionsInReply: e.target.checked,
+                        })
+                      }
+                    />
+                    <span className="st-slider" />
+                  </label>
                 </div>
                 <div className="row">
                   <span className="muted">默认渲染最近楼层数（点击顶部按此步长加载更早楼层）</span>

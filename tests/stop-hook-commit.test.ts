@@ -157,6 +157,7 @@ describe('plain-text Stop hook auto-commit', () => {
     expect(turnsAfter1[0].userMessage).toBe('我推开书房的门。');
     expect(turnsAfter1[0].narrative).toContain('灯火柔和地落在案几上');
     expect(turnsAfter1[0].narrative).not.toContain('TRUNCATED_PREVIEW');
+    expect(turnsAfter1[0].narrative).not.toContain('<wave_options>');
     expect(turnsAfter1[0].options?.map((o) => o.text)).toEqual([
       '走过去握住她的手',
       '问她今天书房有什么动静',

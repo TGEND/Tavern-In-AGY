@@ -135,10 +135,10 @@ export function readLastUserInputStamp(transcriptPath: string | undefined): stri
 export function extractWaveOptions(texts: string[]): ParsedWaveOption[] {
   for (let i = texts.length - 1; i >= 0; i--) {
     const t = texts[i];
-    const match = t.match(/<wave_options>([\s\S]*?)<\/wave_options>/i);
+    const match = t.match(/<(wave_options|行动选项)>([\s\S]*?)<\/\1>/i);
     if (!match) continue;
 
-    const body = match[1].trim();
+    const body = match[2].trim();
     const lines = body
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -154,6 +154,20 @@ export function extractWaveOptions(texts: string[]): ParsedWaveOption[] {
           category: m[2].trim(),
           text: m[3].trim(),
         });
+        continue;
+      }
+      // Plain numbered lines: "1. 行动文本" (no category prefix)
+      const numbered = line.match(/^(\d+)[\.、]\s*(.+)$/);
+      if (numbered) {
+        const text = numbered[2].trim();
+        if (text) options.push({ label: `选项 ${numbered[1]}`, category: '行动', text });
+        continue;
+      }
+      // Bullet lines: "- 行动文本" / "* 行动文本" / "• 行动文本"
+      const bullet = line.match(/^[-*•·]\s*(.+)$/);
+      if (bullet) {
+        const text = bullet[1].trim();
+        if (text) options.push({ label: `选项 ${options.length + 1}`, category: '行动', text });
       }
     }
     if (options.length > 0) return options;

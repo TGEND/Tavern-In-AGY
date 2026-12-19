@@ -1,5 +1,7 @@
 # TavernInAGY
 
+> **TGEND 增强分支**：本仓库的 `tg/p0-options-status` 分支新增候选行动栏（含 DSH `action` / `scene` 选项）、历史选项导入、状态栏「仅最新楼」显示 + 常驻 MVU 变量树、自动生成 `<wave_options>` 等改动。详细说明、安装命令与升级注意事项见 [docs/TGEND-P0.md](docs/TGEND-P0.md)。安装本分支时把克隆命令改为 `git clone -b tg/p0-options-status https://github.com/TGEND/Tavern-In-AGY.git`。
+
 > **Interactive Fiction & Character-Card Roleplay Studio Plugin for Google Antigravity**
 >
 > 基于 Antigravity 官方原生扩展体系（MCP Apps + Local MCP Server + Lifecycle Hooks + Custom Agents + Skills）构建的本地互动小说与角色扮演创作侧边栏插件。

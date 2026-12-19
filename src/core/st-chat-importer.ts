@@ -29,6 +29,7 @@ interface RawStMessage {
   swipe_id?: unknown;
   swipes?: unknown;
   variables?: unknown;
+  options?: unknown;
   extra?: unknown;
   chat_metadata?: unknown;
   user_name?: unknown;
@@ -117,6 +118,27 @@ function extractStatData(msg: RawStMessage): Record<string, unknown> | undefined
     }
   }
   return undefined;
+}
+
+function normalizeImportedOptions(raw: unknown): Array<{ label: string; category: string; text: string }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ label: string; category: string; text: string }> = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item === 'string') {
+      const text = item.trim();
+      if (text) out.push({ label: `选项 ${out.length + 1}`, category: '行动', text });
+      continue;
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const category = String(obj.category ?? obj.type ?? '行动').trim() || '行动';
+    const text = String(obj.text ?? obj.message ?? obj.action ?? obj.label ?? '').trim();
+    if (!text) continue;
+    const label = String(obj.label ?? category).trim() || category;
+    out.push({ label, category, text });
+  }
+  return out;
 }
 
 function extractReasoning(msg: RawStMessage): string | undefined {
@@ -282,6 +304,12 @@ export function parseSillyTavernChatJsonl(
         turn.statData = statData;
         statDataTurnCount += 1;
       }
+      const importedOptions = normalizeImportedOptions(
+        aiMsg.options ?? (aiMsg.extra && typeof aiMsg.extra === 'object'
+          ? (aiMsg.extra as Record<string, unknown>).options
+          : undefined),
+      );
+      if (importedOptions.length > 0) turn.options = importedOptions;
     }
 
     turns.push(turn);

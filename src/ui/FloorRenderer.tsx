@@ -39,6 +39,10 @@ interface FloorRendererProps {
   onActivateWidgets?: () => void;
   widgetsReady?: boolean;
   unknownTagMode?: 'fold' | 'keep' | 'hide';
+  /** Remove status-bar placeholders and raw MVU update blocks from this floor's rendered text. */
+  stripStatusPanel?: boolean;
+  /** Do not synthesize a status placeholder when the stored narrative has none. */
+  disableStatusPlaceholderSupply?: boolean;
   memorySummary?: string;
   memorySummaryDisplayMode?: 'fold' | 'hide';
   charName: string;
@@ -448,6 +452,8 @@ export function FloorRenderer({
   onActivateWidgets,
   widgetsReady = true,
   unknownTagMode = 'fold',
+  stripStatusPanel = false,
+  disableStatusPlaceholderSupply = false,
   memorySummary,
   memorySummaryDisplayMode = 'fold',
   charName,
@@ -471,15 +477,22 @@ export function FloorRenderer({
   const { cleanNarrative, resolvedSummary } = useMemo(() => {
     const healed = closeDanglingCotTags(narrative);
     const extracted = extractMemorySummary(healed);
-    const displayText = enableRegex && displayNarrative !== undefined && displayNarrative !== narrative
+    let displayText = enableRegex && displayNarrative !== undefined && displayNarrative !== narrative
       ? closeDanglingCotTags(displayNarrative)
       : healed;
+    if (stripStatusPanel) {
+      displayText = displayText
+        .replace(/<StatusPlaceHolder(?:Impl|READY)?\s*\/>/gi, '')
+        .replace(/<UpdateVariable(?:variable)?\b[^>]*>[\s\S]*?<\/UpdateVariable(?:variable)?>/gi, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    }
     const cleaned = stripMemorySummaryTags(displayText);
     return {
       cleanNarrative: cleaned,
       resolvedSummary: (memorySummary && memorySummary.trim()) || extracted.summary || '',
     };
-  }, [narrative, displayNarrative, enableRegex, memorySummary]);
+  }, [narrative, displayNarrative, enableRegex, memorySummary, stripStatusPanel]);
 
   const { segments, readsVariables } = useMemo(() => {
     if (!enableRegex) {
@@ -494,7 +507,7 @@ export function FloorRenderer({
             placement: 2,
             target: 'display',
             depth,
-            supplyMissingStatusPlaceholder: messageId > 0,
+            supplyMissingStatusPlaceholder: messageId > 0 && !disableStatusPlaceholderSupply,
             macroCtx: {
               char: charName,
               user: userName,
@@ -520,7 +533,7 @@ export function FloorRenderer({
 
     // 3. Deterministic 3-way split (text / static html / CSS+JS sandboxed widget)
     return { segments: splitFloorSegments(afterGenericFallback), readsVariables };
-  }, [cleanNarrative, displayNarrative, messageId, depth, regexScripts, enableRegex, unknownTagMode, charName, userName, statData]);
+  }, [cleanNarrative, displayNarrative, messageId, depth, regexScripts, enableRegex, unknownTagMode, charName, userName, statData, disableStatusPlaceholderSupply]);
 
   useEffect(() => {
     if (allowSandboxIframe && !widgetsReady && (readsVariables || segments.some(seg =>

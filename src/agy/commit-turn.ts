@@ -8,6 +8,7 @@ import type { LiveCharacterState, MvuCommand, StoryTurn, TavernConfig } from '..
 import { readTurnPersona } from '../core/user-personas.js';
 import { evaluatePostCommitBackgroundWork } from './analyzer-runner.js';
 import { dispatchImTurnOutput } from './im-dispatcher.js';
+import { extractWaveOptions } from './transcript-reader.js';
 
 const DEFAULT_SESSION_ID = 'default';
 
@@ -113,8 +114,15 @@ export async function commitStoryTurn(
   }
   st.updatedAt = new Date().toISOString();
 
+  // Candidate actions may live inline in the writer output (<wave_options> / <行动选项>).
+  // Parse them first, then remove the block so it is stored as structured options only.
+  const inlineOptions = extractWaveOptions([args.narrative]);
+  const narrativeWithoutInlineOptions = args.narrative
+    .replace(/<(wave_options|行动选项)>[\s\S]*?<\/\1>/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trimEnd();
   // Close any dangling CoT tags before MVU/memory extraction so mentions inside CoT never bridge across prose
-  const healedNarrativeInput = closeDanglingCotTags(args.narrative);
+  const healedNarrativeInput = closeDanglingCotTags(narrativeWithoutInlineOptions);
   // Apply generic MVU JSONPatch / _.set / _.add / _.insert / _.remove updates if present in narrative
   const activeCardForMvu = config.activeCardId ? storage.getCard(config.activeCardId) : null;
   const mvuCommands: MvuCommand[] = [];
@@ -131,7 +139,7 @@ export async function commitStoryTurn(
     config.activeChatSlots?.[config.activeCardId ?? ''] || 'default'
   }|${computeMvuBlockSignature(healedNarrativeInput)}`;
 
-  const normalizedOptions = (args.options ?? [])
+  const normalizedOptions = (args.options && args.options.length > 0 ? args.options : inlineOptions)
     .map((o, idx) => {
       if (typeof o === 'string') {
         return { label: `选项 ${idx + 1}`, category: '行动', text: o };

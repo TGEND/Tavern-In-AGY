@@ -1283,3 +1283,104 @@ body {
   color: #d4a373;
   border-color: rgba(212, 163, 115, 0.45);
 }
+
+/* --- Persistent status HUD & action options (TGEND branch) --- */
+.status-hud {
+  border: 1px solid var(--ink-border);
+  background: var(--ink-surface);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  color: var(--ink-text-muted);
+}
+
+.status-hud > summary {
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+.status-hud-body {
+  max-height: 240px;
+  overflow: auto;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ink-border);
+}
+
+.tx-options-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 1px solid var(--ink-border);
+  background: var(--ink-surface);
+  border-radius: 4px;
+}
+
+.tx-options-label {
+  flex: 0 0 auto;
+  padding-top: 5px;
+  font-size: 11px;
+  color: var(--ink-text-muted);
+  white-space: nowrap;
+}
+
+.tx-options-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tx-option-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 7px;
+  border: 1px solid var(--ink-border);
+  border-radius: 3px;
+  background: var(--ink-surface-2);
+  color: var(--ink-text);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tx-option-btn:hover {
+  border-color: var(--ink-accent);
+  background: var(--ink-accent-soft);
+  color: var(--ink-text-bright);
+}
+
+.tx-option-category {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: var(--ink-accent-soft);
+  color: var(--ink-accent);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.tx-option-text {
+  overflow-wrap: anywhere;
+}
+
+.tx-options-history {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--ink-text-muted);
+}
+
+.tx-options-history > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.tx-options-history .tx-options-list {
+  margin-top: 5px;
+}

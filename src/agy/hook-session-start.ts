@@ -408,7 +408,10 @@ export function handleSessionStart(
         ? `The host normally attaches this turn ID. Omit it on the first tool call. Only if the hook was unavailable and this exact turn is still active, use its fixed fallback: ${turnId}. Do not retry a stale reply.`
         : formatTurnHandoff(turnId)
       : '';
-  const systemMessage = [bundle.systemMessage, handoff].filter(Boolean).join('\n\n');
+  const optionsInstruction = config.autoOptionsInReply !== false
+    ? '[候选行动输出] 每轮正文与所有状态/MVU 标签写完后，再追加一个 <wave_options> 区块，给出 3–4 条下一轮候选行动，格式为每行「序号. 类别：具体行动文本」（类别可用「行动」「场景」「对话」等）。区块只放在最后，不要复述正文，不要使用 <行动选项> 标签；本地钩子会把该区块从正文分离为可点击选项。'
+    : '';
+  const systemMessage = [bundle.systemMessage, handoff, optionsInstruction].filter(Boolean).join('\n\n');
   const chunks = splitIntoInjectChunks(systemMessage, 20480);
   if (chunks.length === 0) {
     return {};

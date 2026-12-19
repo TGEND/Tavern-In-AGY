@@ -383,6 +383,7 @@ function syncSessionToStoryKey(config: TavernConfig, storyKey: string): void {
   }
 
   session.state = { ...createDefaultState(), ...lastState };
+  session.turnCount = turns.length;
   session.latestOptions = lastTurn?.options ?? [];
   session.storyContextEpoch = (session.storyContextEpoch ?? 0) + 1;
   clearTurnHandoff(session);
@@ -2949,6 +2950,8 @@ registerAppAction(
       maxReadingWidth: z.number().min(0).max(1400).optional(),
       enableRegexBeautify: z.boolean().optional(),
       unknownTagMode: z.enum(['fold', 'keep', 'hide']).optional(),
+      statusBarMode: z.enum(['latest', 'all', 'off']).optional(),
+      autoOptionsInReply: z.boolean().optional(),
       authorsNote: z.string().optional(),
       authorsNoteEnabled: z.boolean().optional(),
       visibleFloorLimit: z.number().int().min(2).max(200).optional(),
