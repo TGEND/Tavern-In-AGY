@@ -83,6 +83,16 @@ if (typeof window !== 'undefined') {
 const ST_COMPAT_IMAGE_RE =
   /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
 
+function displayOptionCategory(option: WaveOption): string {
+  const raw = (option.category || option.label || '行动').trim();
+  const key = raw.toLowerCase();
+  if (key === 'action') return '行动';
+  if (key === 'scene') return '场景';
+  if (key === 'dialogue' || key === 'dialog') return '对话';
+  if (key === 'move' || key === 'movement') return '移动';
+  return raw || '行动';
+}
+
 function isStatusPanelRegexScript(script: { scriptName?: string; findRegex?: string }): boolean {
   const name = script.scriptName ?? '';
   const find = script.findRegex ?? '';
@@ -2945,7 +2955,7 @@ export function AppView() {
                               title={option.text}
                               onClick={() => pickOption(option.text)}
                             >
-                              <span className="tx-option-category">{option.category || option.label || '行动'}</span>
+                              <span className="tx-option-category">{displayOptionCategory(option)}</span>
                               <span className="tx-option-text">{option.text}</span>
                             </button>
                           ))}
@@ -3032,7 +3042,7 @@ export function AppView() {
                       title={option.text}
                       onClick={() => pickOption(option.text)}
                     >
-                      <span className="tx-option-category">{option.category || option.label || '行动'}</span>
+                      <span className="tx-option-category">{displayOptionCategory(option)}</span>
                       <span className="tx-option-text">{option.text}</span>
                     </button>
                   ))}
