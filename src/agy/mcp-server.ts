@@ -83,6 +83,15 @@ import {
 import { parseLorebookJson, scanLorebooks } from '../core/lorebook-engine.js';
 import { parseSillyTavernChatJsonl } from '../core/st-chat-importer.js';
 import { StoryLogStore, resolveStoryKey, storyTurnText } from '../core/story-log.js';
+import { buildStoryHistoryIndex } from '../core/story-history.js';
+import {
+  applyCreateStory,
+  applyDeleteStory,
+  applyOpenStory,
+  applyRenameStory,
+  deleteStorySlotEverywhere,
+  type StoryHistoryActionDeps,
+} from './story-history-actions.js';
 import {
   applyMvuUpdates,
   computeMvuBlockSignature,
@@ -3582,24 +3591,7 @@ registerAppAction(
         structuredContent: buildBootstrapPayload(),
       };
     }
-    const storyKey = resolveStoryKey(config.activeCardId, slotId);
-    storyLog.deleteSlot(storyKey);
-    storage.deleteChatAnalysisLorebook(storyKey);
-    storage.deleteStoryAnalyzerState(storyKey);
-    storage.deleteStoryTableDatabase(storyKey);
-    const sessionForCleanup = storage.getSession(DEFAULT_SESSION_ID);
-    if (sessionForCleanup.scopedVariables) {
-      let cleaned = false;
-      if (sessionForCleanup.scopedVariables.chatByStoryKey && storyKey in sessionForCleanup.scopedVariables.chatByStoryKey) {
-        delete sessionForCleanup.scopedVariables.chatByStoryKey[storyKey];
-        cleaned = true;
-      }
-      if (sessionForCleanup.scopedVariables.scriptByStoryKey && storyKey in sessionForCleanup.scopedVariables.scriptByStoryKey) {
-        delete sessionForCleanup.scopedVariables.scriptByStoryKey[storyKey];
-        cleaned = true;
-      }
-      if (cleaned) storage.saveSession(sessionForCleanup);
-    }
+    deleteStorySlotEverywhere(storage, storyLog, config.activeCardId, slotId);
     const currentSlot = config.activeChatSlots?.[config.activeCardId] || 'default';
     let next = config;
     if (currentSlot === slotId) {
@@ -3613,6 +3605,111 @@ registerAppAction(
     if (currentSlot === slotId) syncSessionToStoryKey(next, getActiveStoryKey(next));
     return {
       content: [{ type: 'text', text: `deleted slot ${slotId}` }],
+      structuredContent: buildBootstrapPayload(),
+    };
+  },
+);
+
+function storyHistoryActionDeps(): StoryHistoryActionDeps {
+  return { storage, storyLog, syncSessionToStoryKey, clearPendingSwipeArchive };
+}
+
+registerAppAction(
+  'story_app_story_index',
+  {
+    title: 'Get Cross-Character Story Index',
+    description:
+      'List every character card with its saved playthrough slots, previews, custom titles and active flags.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const storyIndex = buildStoryHistoryIndex(storage, storyLog);
+    return {
+      content: [{ type: 'text', text: `story index: ${storyIndex.totalStories} stories` }],
+      structuredContent: { storyIndex },
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_open_story',
+  {
+    title: 'Open Story From History',
+    description:
+      'Activate any saved playthrough slot of any character card and return the app bootstrap payload.',
+    inputSchema: {
+      cardId: z.string().min(1).max(256),
+      slotId: z.string().min(1).max(256),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ cardId, slotId }) => {
+    applyOpenStory(storyHistoryActionDeps(), { cardId, slotId });
+    return {
+      content: [{ type: 'text', text: `opened story ${slotId}` }],
+      structuredContent: buildBootstrapPayload(),
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_create_story',
+  {
+    title: 'Create Story For Character',
+    description:
+      'Create a new independently saved playthrough for the given character card (or the active card) and open it.',
+    inputSchema: {
+      cardId: z.string().min(1).max(256).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ cardId }) => {
+    const { slotId } = applyCreateStory(storyHistoryActionDeps(), { cardId });
+    return {
+      content: [{ type: 'text', text: `created new story slot ${slotId}` }],
+      structuredContent: buildBootstrapPayload(),
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_rename_story',
+  {
+    title: 'Rename Story',
+    description: 'Set or clear a custom title for any saved playthrough slot without changing the active story.',
+    inputSchema: {
+      cardId: z.string().min(1).max(256),
+      slotId: z.string().min(1).max(256),
+      title: z.string().max(120),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ cardId, slotId, title }) => {
+    const storyIndex = applyRenameStory(storyHistoryActionDeps(), { cardId, slotId, title });
+    return {
+      content: [{ type: 'text', text: `renamed story ${slotId}` }],
+      structuredContent: { storyIndex },
+    };
+  },
+);
+
+registerAppAction(
+  'story_app_delete_story',
+  {
+    title: 'Delete Story By Card And Slot',
+    description:
+      'Permanently delete a saved playthrough slot for any character card, cleaning its log, analyzer, lorebook, table and variable data, and fall back to the default slot when it was active.',
+    inputSchema: {
+      cardId: z.string().min(1).max(256),
+      slotId: z.string().min(1).max(256),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ cardId, slotId }) => {
+    applyDeleteStory(storyHistoryActionDeps(), { cardId, slotId });
+    return {
+      content: [{ type: 'text', text: `deleted story ${slotId}` }],
       structuredContent: buildBootstrapPayload(),
     };
   },

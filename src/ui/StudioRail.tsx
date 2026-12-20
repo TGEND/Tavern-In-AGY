@@ -2,6 +2,7 @@ import type { JSX, ReactNode } from 'react';
 
 export type StudioTab =
   | 'chat'
+  | 'stories'
   | 'cards'
   | 'lorebooks'
   | 'presets'
@@ -20,6 +21,8 @@ export interface StudioRailProps {
   memoryActive: boolean;
   /** 例如 '2'；为空或 undefined 时不显示。 */
   promptBadge?: string;
+  /** 全部角色的剧情总数（字符串）；为空或 undefined 时不显示。 */
+  storyBadge?: string;
   enabled: boolean;
   onOpenCommandPalette: () => void;
 }
@@ -57,6 +60,15 @@ const TAB_ICONS: Record<StudioTab, JSX.Element> = {
       <path d="M15.3 4.6v4.5l1.6-1.25 1.6 1.25V4.6" />
       <path d="M6.3 8.6h3" />
       <path d="M6.3 11.7h3" />
+    </StrokeIcon>
+  ),
+  // 游玩历史：叠放的卡片 + 时钟
+  stories: (
+    <StrokeIcon>
+      <path d="M8 5.6h9a2.4 2.4 0 0 1 2.4 2.4v8.4" />
+      <rect x="4.4" y="8" width="12.2" height="11.8" rx="2.2" />
+      <circle cx="10.5" cy="13.4" r="2.9" />
+      <path d="M10.5 11.9v1.6l1.2.8" />
     </StrokeIcon>
   ),
   // 角色卡：带人像的卡片
@@ -151,7 +163,10 @@ const RAIL_GROUPS: RailGroupDef[] = [
   {
     id: 'play',
     title: '游玩',
-    items: [{ id: 'chat', label: '剧情', description: '正文、候选行动与对话输入' }],
+    items: [
+      { id: 'chat', label: '剧情', description: '正文、候选行动与对话输入' },
+      { id: 'stories', label: '游玩历史', description: '查看所有角色的游玩历史与多剧情' },
+    ],
   },
   {
     id: 'library',
@@ -204,6 +219,7 @@ export function StudioRail({
   presetCount,
   memoryActive,
   promptBadge,
+  storyBadge,
   enabled,
   onOpenCommandPalette,
 }: StudioRailProps): JSX.Element {
@@ -214,6 +230,7 @@ export function StudioRail({
     presets: formatCount(presetCount),
   };
   const promptText = typeof promptBadge === 'string' && promptBadge.trim() !== '' ? promptBadge.trim() : undefined;
+  const storyText = typeof storyBadge === 'string' && storyBadge.trim() !== '' ? storyBadge.trim() : undefined;
   const statusText = enabled ? 'RP 运行中' : '已暂停';
 
   return (
@@ -230,10 +247,12 @@ export function StudioRail({
               const countText = counts[item.id];
               const isPromptItem = item.id === 'dsh';
               const promptTextForItem = isPromptItem ? promptText : undefined;
+              const isStoryItem = item.id === 'stories';
+              const storyTextForItem = isStoryItem ? storyText : undefined;
               const memoryRunning = item.id === 'memory' && memoryActive;
-              const badgeText = countText ?? promptTextForItem;
+              const badgeText = countText ?? promptTextForItem ?? storyTextForItem;
               const isPromptBadge = promptTextForItem !== undefined && countText === undefined;
-              const isZeroBadge = countText === '0';
+              const isZeroBadge = countText === '0' || storyTextForItem === '0';
 
               let title = `${item.label} · ${item.description}`;
               if (countText !== undefined) {
@@ -242,6 +261,9 @@ export function StudioRail({
               }
               if (promptTextForItem !== undefined) {
                 title += `（${promptTextForItem} 项提示词资源）`;
+              }
+              if (storyTextForItem !== undefined) {
+                title += `（${storyTextForItem} 段剧情）`;
               }
               if (memoryRunning) title += '（运行中）';
               if (isActive) title += ' · 当前页面';

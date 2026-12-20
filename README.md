@@ -1,6 +1,6 @@
 # TavernInAGY
 
-> **TGEND 增强分支**：本仓库的 `tg/p0-options-status` 分支新增 DSH 风格候选行动面板与「重新生成候选项」、历史选项导入、右侧常驻角色状态栏 + 场景图页签、自动生成 `<wave_options>`、Swipe 多版本切换（重Roll 保留旧版）、存档分支树、基于本地 ComfyUI 的场景/CG 生图与图库、**DSH 功能中心**（功能开关、33 条提示词库、提示词方案、Guide、写作 Skill、本机 DSH / JSON 提示词导入导出），以及 **DSH 风格 Studio 操作层**（左侧分组导航、角色/存档上下文顶栏、Ctrl+K 命令面板、可折叠状态栏与窄屏横向导航）。详细说明、ComfyUI 配置、安装命令与升级注意事项见 [docs/TGEND-P0.md](docs/TGEND-P0.md)，功能中心见 [docs/DSH-FEATURE-CENTER.md](docs/DSH-FEATURE-CENTER.md)。安装本分支时把克隆命令改为 `git clone -b tg/p0-options-status https://github.com/TGEND/Tavern-In-AGY.git`。
+> **TGEND 增强分支**：本仓库的 `tg/p0-options-status` 分支新增 DSH 风格候选行动面板与「重新生成候选项」、历史选项导入、右侧常驻角色状态栏 + 场景图页签、自动生成 `<wave_options>`、Swipe 多版本切换（重Roll 保留旧版）、存档分支树、基于本地 ComfyUI 的场景/CG 生图与图库、**DSH 功能中心**（功能开关、33 条提示词库、提示词方案、Guide、写作 Skill、本机 DSH / JSON 提示词导入导出），以及 **DSH 风格 Studio 操作层**（左侧分组导航、角色/存档上下文顶栏、Ctrl+K 命令面板、可折叠状态栏与窄屏横向导航）、**跨角色游玩历史**（按角色分组管理多段剧情，支持切换、新建、搜索、重命名与删除）和 **带卡图选卡的新开游玩弹窗**。详细说明、ComfyUI 配置、安装命令与升级注意事项见 [docs/TGEND-P0.md](docs/TGEND-P0.md)，功能中心见 [docs/DSH-FEATURE-CENTER.md](docs/DSH-FEATURE-CENTER.md)。安装本分支时把克隆命令改为 `git clone -b tg/p0-options-status https://github.com/TGEND/Tavern-In-AGY.git`。
 
 > **Interactive Fiction & Character-Card Roleplay Studio Plugin for Google Antigravity**
 >
@@ -37,6 +37,7 @@
   - `Ctrl+K` / `⌘K` 命令面板，快速跳转页面、重新生成候选项、重 Roll、新建存档、打开分支树、切换状态栏与刷新/暂停；
   - 右侧状态栏可一键收起（记忆到 localStorage，窄屏默认收起并作为浮层展开）；窄侧栏自动收为图标栏或横向导航条；
   - 开场引导替换旧空状态；界面 chrome 使用现代无衬线字体，正文保持书卷衬线。MCP App 仅能重做侧栏内部界面，Antigravity 主聊天区保留宿主原生布局。
+- **多角色多剧情历史**：左侧「游玩历史」按角色卡分组显示全部剧情存档（标题、末尾摘要、轮数、更新时间与当前标记），每个角色可以拥有多段互不覆盖的剧情；支持跨角色一键切换、搜索、组内「+ 新剧情」、重命名与删除。顶部「选择人物卡 · 新开游玩」弹窗以角色卡网格展示真实头像（带头像的卡显示图片，无头像时显示首字渐变占位），点选角色即新建并进入剧情。当前仍为单激活剧情模式，不做后台并发生成。
 - **多玩家人设**：在左侧导航「玩家」中可新建、编辑和一键切换人设，原有玩家称呼和描述会自动保留。所有角色卡共用当前玩家，下一轮起使用所选人设的 `{{user}}` 和 `{{persona}}`，已有楼层不改名。删除前请先切换到其他人设。
 - **DSH 功能中心与提示词库**：左侧导航「提示词与功能」提供 15 项功能开关（核心正文提示词、系统附加指令、Guide、写作 Skill、文风联想、姿势状态、提示词压缩、自动候选、候选项重新生成/收起方式、场景生图、对话气泡、长按发送重生成、状态栏模式、正文提交方式）。内置 33 条提示词（24 条 DSH 默认提示词 + 9 条应用提示词），支持多套提示词方案、搜索/分组/恢复默认、Guide 与写作 Skill 增删改、关键词触发、文风范文样本，以及从本机 DSH 安装读取 `prompts/*.md`、粘贴 JSON 或选择文件合并/覆盖导入、完整导出 JSON。详见 [docs/DSH-FEATURE-CENTER.md](docs/DSH-FEATURE-CENTER.md)。
 - **单窗口导演模式（默认 `story-writer` 纯净子智能体，兼容内置 `self`）**：

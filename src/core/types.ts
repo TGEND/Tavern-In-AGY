@@ -638,6 +638,39 @@ export interface ChatSlotSummary {
   updatedAt: string;
 }
 
+export interface StoryHistorySlot {
+  slotId: string;
+  storyKey: string;
+  /** 用户自定义标题；没有自定义时为空字符串。UI 用 startedAt 生成“MM/DD HH:mm 开局”兜底。 */
+  title: string;
+  /** 最后一条剧情内容摘要（去标签、折叠空白、≤120 字符）；空剧情为空字符串。 */
+  preview: string;
+  turnCount: number;
+  /** 第一楼 createdAt，或文件 mtime；空/未知可为 ''。ISO 字符串。 */
+  startedAt: string;
+  /** 最后一楼 createdAt，或文件 mtime；ISO 字符串。 */
+  updatedAt: string;
+  isActive: boolean;
+}
+
+export interface StoryHistoryGroup {
+  cardId: string;
+  name: string;
+  avatarSize: number;
+  storyCount: number;
+  /** 该角色最新剧情的 updatedAt；无剧情为 ''。 */
+  latestUpdatedAt: string;
+  slots: StoryHistorySlot[];
+}
+
+export interface StoryHistoryIndex {
+  groups: StoryHistoryGroup[];
+  totalStories: number;
+  activeCardId: string | null;
+  activeChatSlot: string | null;
+  generatedAt: string;
+}
+
 export interface UserPersona {
   id: string;
   name: string;
@@ -703,6 +736,8 @@ export interface TavernConfig {
   activeChatSlots?: Record<string, string>;
   /** Selected opening greeting index per storyKey (0 = firstMessage, 1..N = alternateGreetings) */
   activeGreetingIndices?: Record<string, number>;
+  /** User-defined story titles keyed by `resolveStoryKey(cardId, slotId)` */
+  storyTitles?: Record<string, string>;
   /** Number of recent floors (user + assistant messages) shown by default before clicking "load earlier" (default 10 = 5 turns) */
   visibleFloorLimit?: number;
   /** Memory & sliding-window summary plugin configuration */
@@ -1047,6 +1082,7 @@ export function createDefaultConfig(): TavernConfig {
     authorsNote: '',
     authorsNoteEnabled: false,
     activeChatSlots: {},
+    storyTitles: {},
     dshTavernCompat: DEFAULT_DSH_TAVERN_COMPAT,
   };
 }

@@ -12,6 +12,7 @@ import type {
   RegexScript,
   SensitiveWordFilterConfig,
   ScriptInjectedPrompt,
+  StoryHistoryIndex,
   TavernHelperScript,
   TavernHelperScriptButton,
   UserPersonaChange,
@@ -49,7 +50,10 @@ import { SceneImagePanel } from './SceneImagePanel';
 import { SceneImageSettings } from './SceneImageSettings';
 import StudioRail, { type StudioTab } from './StudioRail';
 import CommandPalette, { type StudioCommand } from './CommandPalette';
+import StoryHistoryPanel from './StoryHistoryPanel';
+import StoryPickerModal from './StoryPickerModal';
 import './studio.css';
+import './story-history.css';
 import FeatureCenterPanel from './FeatureCenterPanel';
 import { DEFAULT_DSH_TAVERN_COMPAT, type DshTavernCompatConfig } from '../core/dsh-feature-center';
 import { BranchTreePanel, ForkTurnButton, SwipeSwitcher } from './SwipeBranchControls';
@@ -469,6 +473,39 @@ export function AppView() {
   });
   const [candidateRegenerating, setCandidateRegenerating] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [storyIndex, setStoryIndex] = useState<StoryHistoryIndex | null>(null);
+  const [storyIndexLoading, setStoryIndexLoading] = useState(false);
+  const [storyIndexError, setStoryIndexError] = useState<string | null>(null);
+  const [storyPickerOpen, setStoryPickerOpen] = useState(false);
+  const [storyPickerBusyCardId, setStoryPickerBusyCardId] = useState<string | null>(null);
+  const storyIndexRequestSeq = useRef(0);
+  const refreshStoryIndex = useCallback(async () => {
+    const app = appRef.current;
+    if (!app) return;
+    const seq = ++storyIndexRequestSeq.current;
+    setStoryIndexLoading(true);
+    setStoryIndexError(null);
+    try {
+      const response = await callAppTool(app, 'story_app_story_index', {});
+      if (response.isError) {
+        const text = (response.content ?? [])
+          .map((item) => ('text' in item && typeof item.text === 'string' ? item.text : ''))
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        throw new Error(text || '读取游玩历史失败');
+      }
+      const structured = response.structuredContent as { storyIndex?: StoryHistoryIndex } | undefined;
+      if (!structured?.storyIndex) throw new Error('读取游玩历史失败');
+      if (seq === storyIndexRequestSeq.current) setStoryIndex(structured.storyIndex);
+    } catch (error) {
+      if (seq === storyIndexRequestSeq.current) {
+        setStoryIndexError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (seq === storyIndexRequestSeq.current) setStoryIndexLoading(false);
+    }
+  }, []);
   const [inspectorVisible, setInspectorVisible] = useState<boolean>(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -504,6 +541,9 @@ export function AppView() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+  useEffect(() => {
+    if (tab === 'stories' || storyPickerOpen) void refreshStoryIndex();
+  }, [tab, storyPickerOpen, refreshStoryIndex, data?.config.activeCardId, data?.activeChatSlot, data?.cards.length]);
   const [branchPanelOpen, setBranchPanelOpen] = useState(false);
   const [swipeSwitchingId, setSwipeSwitchingId] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
@@ -2561,10 +2601,61 @@ export function AppView() {
   const promptAssetCount =
     (data.config.dshTavernCompat?.guides?.length ?? 0) +
     (data.config.dshTavernCompat?.writingSkills?.length ?? 0);
+  const storyCountsByCardId = storyIndex
+    ? Object.fromEntries(storyIndex.groups.map((group) => [group.cardId, group.storyCount]))
+    : undefined;
 
   const navigateStudio = (next: TabKey) => {
     setTab(next);
     if (next !== 'chat') setBranchPanelOpen(false);
+  };
+
+  const openStoryFromHistory = async (cardId: string, slotId: string) => {
+    if (pendingSend) throw new Error('正文生成中，完成后再切换剧情');
+    await callTool('story_app_open_story', { cardId, slotId }, { throwOnError: true });
+    setStatusMsg('已切换剧情');
+    navigateStudio('chat');
+    void refreshStoryIndex();
+  };
+
+  const createStoryForCard = async (cardId: string) => {
+    if (pendingSend) throw new Error('正文生成中，完成后再新建剧情');
+    setStoryPickerBusyCardId(cardId);
+    try {
+      await callTool('story_app_create_story', { cardId }, { throwOnError: true });
+      setStatusMsg('已开启新剧情');
+      setStoryPickerOpen(false);
+      navigateStudio('chat');
+      void refreshStoryIndex();
+    } finally {
+      setStoryPickerBusyCardId(null);
+    }
+  };
+
+  const renameStory = async (cardId: string, slotId: string, title: string) => {
+    if (pendingSend) throw new Error('正文生成中，完成后再重命名剧情');
+    const app = appRef.current;
+    if (!app) throw new Error('酒馆面板尚未连接');
+    const response = await callAppTool(app, 'story_app_rename_story', { cardId, slotId, title });
+    if (response.isError) {
+      const text = (response.content ?? [])
+        .map((item) => ('text' in item && typeof item.text === 'string' ? item.text : ''))
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      throw new Error(text || '重命名剧情失败');
+    }
+    const structured = response.structuredContent as { storyIndex?: StoryHistoryIndex } | undefined;
+    if (!structured?.storyIndex) throw new Error('重命名剧情失败');
+    setStoryIndex(structured.storyIndex);
+    setStatusMsg(title.trim() ? '已重命名剧情' : '已恢复默认标题');
+  };
+
+  const deleteStory = async (cardId: string, slotId: string) => {
+    if (pendingSend) throw new Error('正文生成中，完成后再删除剧情');
+    await callTool('story_app_delete_story', { cardId, slotId }, { throwOnError: true });
+    setStatusMsg('已删除剧情');
+    await refreshStoryIndex();
   };
 
   const studioCommands: StudioCommand[] = [
@@ -2575,6 +2666,14 @@ export function AppView() {
       description: '正文、候选行动与对话输入',
       keywords: ['chat', 'story', '正文'],
       run: () => navigateStudio('chat'),
+    },
+    {
+      id: 'nav-stories',
+      label: '游玩历史',
+      group: '前往',
+      description: '查看全部角色的多段剧情，切换、新建、重命名与删除',
+      keywords: ['stories', 'history', '历史', '存档'],
+      run: () => navigateStudio('stories'),
     },
     {
       id: 'nav-cards',
@@ -2661,6 +2760,15 @@ export function AppView() {
       run: () => {
         void prepareReplay(data.storyTurns.at(-1));
       },
+    },
+    {
+      id: 'story-picker',
+      label: '选择人物卡 · 新开游玩',
+      group: '存档',
+      description: '打开带角色卡图片的选卡弹窗，为任一角色开始新剧情',
+      hint: '选卡',
+      disabled: Boolean(pendingSend) || data.cards.length === 0,
+      run: () => setStoryPickerOpen(true),
     },
     {
       id: 'new-slot',
@@ -2990,6 +3098,7 @@ export function AppView() {
           presetCount={data.presets.length}
           memoryActive={memoryEngineActive}
           promptBadge={promptAssetCount > 0 ? String(promptAssetCount) : undefined}
+          storyBadge={storyIndex ? String(storyIndex.totalStories) : undefined}
           enabled={data.config.enabled}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
@@ -3788,6 +3897,23 @@ export function AppView() {
 
       {tab !== 'chat' && tab !== 'personas' && (
         <div className="main-scroll">
+          {tab === 'stories' && (
+            <StoryHistoryPanel
+              index={storyIndex}
+              loading={storyIndexLoading}
+              error={storyIndexError}
+              cards={data.cards}
+              loadAvatars={loadCardAvatars}
+              disabled={Boolean(pendingSend)}
+              onRefresh={refreshStoryIndex}
+              onOpenStory={openStoryFromHistory}
+              onNewStory={createStoryForCard}
+              onRenameStory={renameStory}
+              onDeleteStory={deleteStory}
+              onOpenPicker={() => setStoryPickerOpen(true)}
+              onOpenCards={() => navigateStudio('cards')}
+            />
+          )}
           {tab === 'dsh' && (
             <FeatureCenterPanel
               compat={data.config.dshTavernCompat ?? DEFAULT_DSH_TAVERN_COMPAT}
@@ -5545,6 +5671,23 @@ export function AppView() {
         open={commandPaletteOpen}
         commands={studioCommands}
         onClose={() => setCommandPaletteOpen(false)}
+      />
+      <StoryPickerModal
+        open={storyPickerOpen}
+        cards={data.cards}
+        countsByCardId={storyCountsByCardId}
+        loadAvatars={loadCardAvatars}
+        busyCardId={storyPickerBusyCardId}
+        disabled={Boolean(pendingSend)}
+        onSelectCard={createStoryForCard}
+        onClose={() => {
+          if (!storyPickerBusyCardId) setStoryPickerOpen(false);
+        }}
+        onManageCards={() => {
+          if (storyPickerBusyCardId) return;
+          setStoryPickerOpen(false);
+          navigateStudio('cards');
+        }}
       />
     </div>
   );

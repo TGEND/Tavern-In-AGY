@@ -134,8 +134,8 @@ Windows 下插件默认数据目录：
 ## 验证
 
 - `npx tsc --noEmit -p tsconfig.json`：通过
-- `npm test`：50 个测试文件、469 个测试通过，1 个 opt-in live 测试跳过（共 470）
-- `npm run build`：通过（单文件 UI 约 1.88 MB）
+- `npm test`：51 个测试文件、488 个测试通过，1 个 opt-in live 测试跳过（共 489；新增 `tests/story-history.test.ts` 19 项）
+- `npm run build`：通过（单文件 UI 约 1.94 MB）
 - 实际本机 ComfyUI live 测试：用 DSH 的 Anima workflow 成功生成并落盘（`tests/scene-image.test.ts` 里有 `TAVERN_COMFY_LIVE=1` 的跳过测试）
 - MCP 实测：`story_app_fork_slot` → 切回 → `story_app_delete_branch_slot` 清理通过；`story_app_generate_scene_image` / `list` / `get` / `delete` 通过
 - CDP 实机验证：右侧状态面板、场景图页（含生成图）、分支树面板、候选面板重新生成按钮、楼层分支按钮均正常渲染
@@ -152,3 +152,20 @@ Windows 下插件默认数据目录：
 - DSH 的模型槽位选择、剧本模式、精修 Agent、角色卡工作台 Agent、电话/气泡解析器、TTS/舞台/音效、立绘资产库与模型供应商设置依赖 DSH 宿主，目前只保留对应提示词（可编辑/导入导出）与已有近似能力，不是完整运行时移植。
 - DSH 候选行动只在最近约 30 个任务内可恢复；更早楼层没有数据时无法凭空补回。
 - 提示词库中未接入当前管线的 DSH 提示词仍然可以编辑与导入导出，但修改后不会自动影响当前正文/候选/生图流程（详见 [DSH-FEATURE-CENTER.md](DSH-FEATURE-CENTER.md)）。
+- 多剧情目前支持跨角色统一管理和切换，同一时刻只有一条剧情处于激活/可发送状态；尚未实现多条剧情后台并发生成。
+
+### 10. 跨角色游玩历史与多剧情管理
+
+- 左栏新增「游玩历史」页（`StudioTab` 增加 `stories`，位于「剧情」之后），按角色卡分组显示全部角色的剧情存档；支持搜索（角色名/标题/摘要）、折叠、刷新、组内 `+ 新剧情`、当前剧情标记、重命名与删除（均有确认/输入弹窗）。
+- 页面顶部主按钮「选择人物卡 · 新开游玩」打开 `StoryPickerModal`：以角色卡网格展示全部卡（带头像的卡显示真实图片，无头像/加载失败回退首字渐变占位）、已有剧情数量徽标、搜索、管理角色卡入口；点选角色即调用新剧情接口并进入剧情页。
+- 底层新增（不增加顶层 MCP 工具，仍为 8 个）：
+  - `story_app_story_index`：按需汇总所有角色卡与全部 chat slot 的标题、预览、轮数、开始/更新时间与当前标记（`StoryHistoryIndex`）。
+  - `story_app_open_story`：原子切换 active card + active slot，并同步会话状态；任意角色/剧情一键打开。
+  - `story_app_create_story`：为指定角色卡（未传则当前卡）新建独立剧情并激活。
+  - `story_app_rename_story`：按 `storyKey` 保存/清除自定义标题（`TavernConfig.storyTitles`，不改文件名）。
+  - `story_app_delete_story`：删除任意角色的剧情存档并清理 JSONL/分支元数据/聊天分析/表格状态/按剧情 scoped variables，删除当前剧情时回退该卡 `default` 并同步会话；原 `story_app_delete_chat_slot` 复用同一清理 helper。
+- 核心文件：`src/core/story-history.ts`（索引与预览）、`src/core/types.ts`（`StoryHistory*` 类型、`storyTitles`）、`src/agy/story-history-actions.ts`（open/create/rename/delete 纯逻辑）、`src/agy/mcp-server.ts`（5 个 app-only action）；UI：`src/ui/StoryHistoryPanel.tsx`、`src/ui/StoryPickerModal.tsx`、`src/ui/story-history-shared.tsx`（头像加载 hook 复用 `CardAvatarCache`/`batchCardAvatars`、弹窗焦点行为与图标）、`src/ui/story-history.css`、`src/ui/StudioRail.tsx`、`src/ui/App.tsx`。
+- 交互边界：`pendingSend`（正文生成中）或已有操作执行时，历史页禁止切换/新建/重命名/删除，避免正文落错存档；角色卡本身没有内嵌头像时显示首字渐变占位（当前本地 18 张 JSON 卡即如此），导入带 PNG 封面的角色卡后可显示图片。
+- 测试：新增 `tests/story-history.test.ts` 19 项，覆盖索引/空位过滤/排序/预览/自定义标题/open/create/rename/delete 清理与 stale active slot；TDD 中先 Red 再 Green。全量 `npm test -- --reporter=dot`：**51 files passed，488 passed | 1 skipped (489)**；`npx tsc --noEmit -p tsconfig.json` 通过；`npm run build` 通过（UI 1,937.93 kB）。
+- 安装后 CDP 实机验证：重启并重开插件，左栏显示「游玩历史」；页面列出 18 位角色与剧情（原 98 轮存档摘要/轮数/当前标记正确）；通过「选择人物卡 · 新开游玩」点选「三浦冬子」→ 新建并进入 0 轮剧情，左栏徽标变 2；历史页对该新剧情重命名成功，点击原 98 轮剧情成功切回原卡原存档；删除测试剧情（确认弹窗）后回到 1 段剧情，文案与配置恢复；搜索过滤/无结果提示、重命名弹窗、删除确认弹窗均通过。测试创建的临时剧情已删除，原激活剧情仍为 98 轮存档。
+- 不做项：多条剧情并发生成（需另做独立剧情运行时/后台任务调度，当前按“单激活剧情 + 多存档随时切换”交付）。
