@@ -414,4 +414,21 @@ describe('Synthetic MVU + EJS + Extension Card Integration', () => {
     );
     expect(out).toBe('姓名:苏莱娅|好感:88');
   });
+
+  it('defines MVU initialized_lorebooks by default for conditional card templates', () => {
+    const template =
+      `<% if (getvar('initialized_lorebooks') !== undefined) { %>INIT<% } %>` +
+      `|<%= typeof variables.initialized_lorebooks %>` +
+      `|<%- JSON.stringify(getvar('initialized_lorebooks')) %>`;
+    expect(renderEjsTemplate(template, { statData: {}, vars: {}, userName: 'User' })).toBe(
+      'INIT|object|{}',
+    );
+    expect(
+      renderEjsTemplate(template, {
+        statData: {},
+        vars: { initialized_lorebooks: { book: [] } },
+        userName: 'User',
+      }),
+    ).toBe('INIT|object|{"book":[]}');
+  });
 });

@@ -240,6 +240,12 @@ ${ejsSrc}
     variables.stat_data = statData;
     variables.display_data = statData;
     variables.delta_data = {};
+    // MVU exposes this wrapper variable from startup so card templates can gate
+    // initialization-only prompts. Keep it in sync with the script sandbox.
+    var initializedLorebooks = Object.prototype.hasOwnProperty.call(vars, 'initialized_lorebooks')
+      ? vars.initialized_lorebooks
+      : {};
+    variables.initialized_lorebooks = initializedLorebooks;
 
     function getvar(key, opts) {
       var trimmed = String(key || '').trim();
@@ -251,6 +257,9 @@ ${ejsSrc}
       }
       if (trimmed === 'delta_data') {
         return {};
+      }
+      if (trimmed === 'initialized_lorebooks' && !Object.prototype.hasOwnProperty.call(vars, trimmed)) {
+        return initializedLorebooks;
       }
       if (trimmed.indexOf('stat_data.') === 0) {
         var subVal = getByDotPath(statData, trimmed.slice(10));
