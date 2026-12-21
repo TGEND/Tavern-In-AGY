@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  OPENING_TURN_ID,
   REGENERATE_OPTIONS_TOOL_NAME,
   applyRegeneratedOptions,
   buildCandidateRegenerationPrompt,
@@ -207,12 +208,40 @@ describe('buildCandidateRegenerationPrompt', () => {
     expect(res.prompt).toContain('前文过长已截断');
   });
 
-  it('returns a Chinese error when there is no usable floor or turnId is missing', () => {
+  it('builds an opening candidate prompt when the story has no AI turn yet', () => {
+    const { storage, storyKey } = createStorage();
+    const card = storage.getCard('card-regen');
+    expect(card).not.toBeNull();
+    if (!card) return;
+    storage.saveCard({
+      ...card,
+      firstMessage: '暴雨的夜里，她推开便利店的门。\n<initvar>{"隐藏设定":"不可见"}</initvar>\n<mvu-status/>',
+    });
+
+    const res = buildCandidateRegenerationPrompt(storage);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.turnId).toBe(OPENING_TURN_ID);
+    expect(res.turnIndex).toBe(0);
+    expect(res.prompt).toContain('暴雨的夜里');
+    expect(res.prompt).toContain('开场白');
+    expect(res.prompt).toContain(OPENING_TURN_ID);
+    expect(res.prompt).toContain(REGENERATE_OPTIONS_TOOL_NAME);
+    expect(res.prompt).not.toContain('隐藏设定');
+    expect(new StoryLogStore(storage.rootDir).readTurns(storyKey)).toHaveLength(0);
+  });
+
+  it('reports Chinese errors for an empty opening or user-only floors', () => {
     const { storage, storyKey, storyLog } = createStorage();
+    const card = storage.getCard('card-regen');
+    expect(card).not.toBeNull();
+    if (!card) return;
+    storage.saveCard({ ...card, firstMessage: '<initvar>只有元数据</initvar>' });
     const empty = buildCandidateRegenerationPrompt(storage);
     expect(empty.ok).toBe(false);
-    if (!empty.ok) expect(empty.error).toContain('楼层');
+    if (!empty.ok) expect(empty.error).toContain('开场白');
 
+    storage.saveCard({ ...card, firstMessage: '主人，欢迎回来。' });
     addTurn(storyLog, storyKey, { userMessage: '只输入', narrative: '', userOnly: true });
     const onlyUser = buildCandidateRegenerationPrompt(storage);
     expect(onlyUser.ok).toBe(false);
@@ -307,9 +336,38 @@ describe('applyRegeneratedOptions', () => {
     expect(still.find((t) => t.turnId === latest.turnId)?.options).toHaveLength(8);
 
     const emptyStore = createStorage();
-    const noFloor = applyRegeneratedOptions(emptyStore.storage, { options: ['一条'] });
-    expect(noFloor.ok).toBe(false);
-    if (!noFloor.ok) expect(noFloor.error).toContain('楼层');
+    const opening = applyRegeneratedOptions(emptyStore.storage, { options: ['一条'] });
+    expect(opening.ok).toBe(true);
+    if (opening.ok) expect(opening.turnId).toBe(OPENING_TURN_ID);
+  });
+
+  it('stores opening options in the shared session without creating a floor', () => {
+    const { storage, storyKey } = createStorage();
+    const first = applyRegeneratedOptions(storage, {
+      options: ['靠近她', '先观察便利店'],
+      turnId: OPENING_TURN_ID,
+    });
+    expect(first.ok).toBe(true);
+    if (first.ok) {
+      expect(first.turnId).toBe(OPENING_TURN_ID);
+      expect(first.count).toBe(2);
+    }
+    expect(storage.getSession('default').latestOptions.map(o => o.text)).toEqual(['靠近她', '先观察便利店']);
+    expect(new StoryLogStore(storage.rootDir).readTurns(storyKey)).toHaveLength(0);
+
+    const replaced = applyRegeneratedOptions(storage, { options: ['换一条'] });
+    expect(replaced.ok).toBe(true);
+    expect(storage.getSession('default').latestOptions.map(o => o.text)).toEqual(['换一条']);
+    expect(new StoryLogStore(storage.rootDir).readTurns(storyKey)).toHaveLength(0);
+
+    const card = storage.getCard('card-regen');
+    expect(card).not.toBeNull();
+    if (!card) return;
+    storage.saveCard({ ...card, firstMessage: '' });
+    const bad = applyRegeneratedOptions(storage, { options: ['一条'] });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain('开场白');
+    expect(storage.getSession('default').latestOptions.map(o => o.text)).toEqual(['换一条']);
   });
 
   it('updates swipeOptions for the active swipe while keeping other swipes intact', () => {
@@ -437,7 +495,7 @@ describe('handlePreInvocation candidate regeneration routing', () => {
     expect(storage.getSession('default').pendingDirectorInput).toBeUndefined();
   });
 
-  it('returns a short OOC notice instead of dispatch when no floor is available', () => {
+  it('routes /rp options on an uncommitted opening to opening candidate generation', () => {
     const { storage } = createStorage();
     handlePreInvocation({ conversationId: 'director-conv', lastUserInput: '/rp', invocationNum: 1 }, storage);
 
@@ -447,8 +505,10 @@ describe('handlePreInvocation candidate regeneration routing', () => {
     );
     const text = injectText(res);
     expect(res.injectSteps?.length).toBe(1);
-    expect(text).toContain('[Story Director · OOC]');
-    expect(text).toContain('楼层');
+    expect(text).toContain('[Story Director · Candidate Regeneration]');
+    expect(text).toContain('主人，欢迎回来。');
+    expect(text).toContain(OPENING_TURN_ID);
+    expect(text).not.toContain('[Story Director · OOC]');
     expect(text).not.toContain('[Story Director · Turn Router]');
     expect(text).not.toContain('invoke_subagent');
     expect(storage.getSession('default').pendingDirectorInput).toBeUndefined();

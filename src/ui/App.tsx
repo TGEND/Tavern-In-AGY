@@ -2444,9 +2444,12 @@ export function AppView() {
   const allStoryTurns = earlierPage ? [...earlierPage.turns, ...currentTurns] : currentTurns;
   const latestNarrativeTurn = [...allStoryTurns].reverse().find(t => !t.userOnly);
   const latestNarrativeTurnId = latestNarrativeTurn?.turnId;
+  const candidateRegenerationEnabled = data.config.dshTavernCompat?.features?.candidateRegeneration !== false;
+  const openingOnly = allStoryTurns.length === 0 && Boolean(opening);
   const latestQuickOptions: WaveOption[] = pendingSend
     ? []
     : (latestNarrativeTurn?.options?.length ? latestNarrativeTurn.options : (data.latestOptions ?? []));
+  const showCandidatePanel = latestQuickOptions.length > 0 || (openingOnly && candidateRegenerationEnabled);
   const latestOptionsKey = `${latestNarrativeTurnId ?? ''}|${latestQuickOptions
     .map(option => `${option.category ?? ''}:${option.text}`)
     .join('|')}`;
@@ -3617,32 +3620,41 @@ export function AppView() {
                 onClose={() => setBranchPanelOpen(false)}
               />
             )}
-            {latestQuickOptions.length > 0 && (
-              <div className={`candidate-panel${currentCandidateUi.open ? ' is-open' : ''}`} aria-label="接下来的行动">
+            {showCandidatePanel && (
+              <div className={`candidate-panel${currentCandidateUi.open && latestQuickOptions.length > 0 ? ' is-open' : ''}`} aria-label="接下来的行动">
                 <div className="candidate-head">
-                  <button
-                    type="button"
-                    className="candidate-head-toggle"
-                    aria-expanded={currentCandidateUi.open}
-                    onClick={() => setCandidateUi({ ...currentCandidateUi, open: !currentCandidateUi.open })}
-                  >
-                    <span className="candidate-head-title">接下来的行动</span>
-                    <span className="candidate-head-count">{latestQuickOptions.length} 个</span>
-                    <span className="candidate-head-chevron" aria-hidden="true">{currentCandidateUi.open ? '⌃' : '⌄'}</span>
-                  </button>
-                  {data.config.dshTavernCompat?.features?.candidateRegeneration !== false && (
+                  {latestQuickOptions.length > 0 ? (
+                    <button
+                      type="button"
+                      className="candidate-head-toggle"
+                      aria-expanded={currentCandidateUi.open}
+                      onClick={() => setCandidateUi({ ...currentCandidateUi, open: !currentCandidateUi.open })}
+                    >
+                      <span className="candidate-head-title">接下来的行动</span>
+                      <span className="candidate-head-count">{latestQuickOptions.length} 个</span>
+                      <span className="candidate-head-chevron" aria-hidden="true">{currentCandidateUi.open ? '⌃' : '⌄'}</span>
+                    </button>
+                  ) : (
+                    <div className="candidate-head-toggle" style={{ cursor: 'default' }}>
+                      <span className="candidate-head-title">接下来的行动</span>
+                      <span className="candidate-head-count">开场白 · 尚未生成</span>
+                    </div>
+                  )}
+                  {candidateRegenerationEnabled && (
                     <button
                       type="button"
                       className="candidate-regen-btn"
                       disabled={candidateRegenerating || Boolean(pendingSend) || !canMessage}
-                      title={canMessage ? '通过主对话重新生成候选项，不推进正文' : '需在已绑定主对话的酒馆侧栏中使用'}
+                      title={canMessage
+                        ? (latestQuickOptions.length > 0 ? '通过主对话重新生成候选项，不推进正文' : '根据开场白生成首批候选行动，不推进正文')
+                        : '需在已绑定主对话的酒馆侧栏中使用'}
                       onClick={() => void requestCandidateRegeneration()}
                     >
-                      {candidateRegenerating ? '生成中…' : '↻ 重新生成'}
+                      {candidateRegenerating ? '生成中…' : (latestQuickOptions.length > 0 ? '↻ 重新生成' : '生成候选项')}
                     </button>
                   )}
                 </div>
-                {currentCandidateUi.open && (
+                {latestQuickOptions.length > 0 && currentCandidateUi.open && (
                   <div className="candidate-body" role="list">
                     {latestQuickOptions.map((option, optionIndex) => {
                       const scene = isSceneOption(option);

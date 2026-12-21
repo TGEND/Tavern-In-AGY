@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StoryLogStore, resolveStoryKey } from '../core/story-log.js';
 import type { TavernStorage } from '../core/storage.js';
+import { stripCustomXmlTags } from '../core/im-formatter.js';
 import {
   getActivePromptSet,
   getEnabledDshGuides,
@@ -14,6 +15,8 @@ import type { StoryOption, StoryTurn, TavernConfig } from '../core/types.js';
 export const REGENERATE_OPTIONS_SERVER_NAME = 'tavern-in-agy_tavern-in-agy';
 /** Model-visible top-level MCP tool the main agent invokes through `call_mcp_tool`. */
 export const REGENERATE_OPTIONS_TOOL_NAME = 'story_replace_options';
+/** Virtual target id used for the uncommitted #0 opening greeting. */
+export const OPENING_TURN_ID = '__opening__';
 
 const MAX_OPTIONS = 8;
 const MAX_NARRATIVE_CHARS = 4000;
@@ -86,6 +89,18 @@ function getActiveStoryKey(config: TavernConfig): string {
   const cardId = config.activeCardId || 'default';
   const slotId = config.activeChatSlots?.[cardId] || 'default';
   return resolveStoryKey(cardId, slotId);
+}
+
+/** Visible prose of the selected #0 opening greeting, without metadata blocks. */
+function resolveOpeningNarrative(storage: TavernStorage, config: TavernConfig, storyKey: string): string {
+  const card = config.activeCardId ? storage.getCard(config.activeCardId) : null;
+  if (!card) return '';
+  const greetings = [card.firstMessage, ...(card.alternateGreetings ?? [])];
+  const rawIndex = config.activeGreetingIndices?.[storyKey] ?? 0;
+  const greetingIndex = Math.max(0, Math.min(Math.max(0, greetings.length - 1), rawIndex));
+  const raw = greetings[greetingIndex] ?? '';
+  const withoutInitVar = raw.replace(/<initvar\b[^>]*>[\s\S]*?<\/initvar>/gi, '');
+  return stripCustomXmlTags(withoutInitVar).trim();
 }
 
 /** Mirrors StoryLogStore's private safeKey so we can pre-validate the raw JSONL before rewriting. */
@@ -235,37 +250,64 @@ export function buildCandidateRegenerationPrompt(
   const storyKey = getActiveStoryKey(config);
   const storyLog = new StoryLogStore(storage.rootDir);
   const turns = storyLog.readTurns(storyKey);
-  if (turns.length === 0) {
-    return { ok: false, error: '当前故事还没有可用的 AI 回复楼层，无法重新生成候选项。' };
-  }
-
-  const picked = pickTargetTurn(turns, args?.turnId);
-  if (!picked.turn) {
-    return { ok: false, error: picked.error ?? '未找到可用楼层，无法重新生成候选项。' };
-  }
-  const target = picked.turn;
-  if (target.userOnly) {
-    return { ok: false, error: `目标楼层（${target.turnId}）没有 AI 回复正文，无法重新生成候选项。` };
-  }
-  const narrative = (target.narrative ?? '').trim();
-  if (!narrative) {
-    return { ok: false, error: `目标楼层（${target.turnId}）没有可用的正文，无法重新生成候选项。` };
-  }
-  if (typeof target.turnId !== 'string' || !target.turnId.trim()) {
-    return { ok: false, error: '目标楼层缺少 turnId，无法重新生成候选项。' };
-  }
-
   const card = config.activeCardId ? storage.getCard(config.activeCardId) : null;
   const cardName = card?.name?.trim() || '（未选择角色卡）';
-  const userName = target.userName?.trim() || config.legacyUserName || config.userName || 'User';
-  const rawUserInput = latestUserInputFor(turns, target);
-  const userInputBlock = rawUserInput ? truncateHead(rawUserInput, MAX_USER_INPUT_CHARS) : '（无记录）';
+
+  let targetId: string;
+  let targetIndex: number;
+  let targetIsOpening: boolean;
+  let narrative: string;
+  let userName: string;
+  let rawUserInput: string;
+  let savedOptions: StoryOption[];
+
+  if (turns.length === 0) {
+    const requestedId = (args?.turnId ?? '').trim();
+    if (requestedId && requestedId !== OPENING_TURN_ID) {
+      return { ok: false, error: `未找到指定的楼层（turnId: ${requestedId}），无法重新生成候选项。` };
+    }
+    narrative = resolveOpeningNarrative(storage, config, storyKey);
+    if (!narrative) {
+      return { ok: false, error: '当前故事没有开场白正文，无法重新生成候选项。' };
+    }
+    targetIsOpening = true;
+    targetId = OPENING_TURN_ID;
+    targetIndex = 0;
+    userName = config.legacyUserName || config.userName || 'User';
+    rawUserInput = '';
+    savedOptions = storage.getSession('default').latestOptions ?? [];
+  } else {
+    const picked = pickTargetTurn(turns, args?.turnId);
+    if (!picked.turn) {
+      return { ok: false, error: picked.error ?? '未找到可用楼层，无法重新生成候选项。' };
+    }
+    const target = picked.turn;
+    if (target.userOnly) {
+      return { ok: false, error: `目标楼层（${target.turnId}）没有 AI 回复正文，无法重新生成候选项。` };
+    }
+    narrative = (target.narrative ?? '').trim();
+    if (!narrative) {
+      return { ok: false, error: `目标楼层（${target.turnId}）没有可用的正文，无法重新生成候选项。` };
+    }
+    if (typeof target.turnId !== 'string' || !target.turnId.trim()) {
+      return { ok: false, error: '目标楼层缺少 turnId，无法重新生成候选项。' };
+    }
+    targetIsOpening = false;
+    targetId = target.turnId;
+    targetIndex = target.index;
+    userName = target.userName?.trim() || config.legacyUserName || config.userName || 'User';
+    rawUserInput = latestUserInputFor(turns, target);
+    savedOptions = currentTurnOptions(target);
+  }
+
+  const userInputBlock = rawUserInput
+    ? truncateHead(rawUserInput, MAX_USER_INPUT_CHARS)
+    : (targetIsOpening ? '（开场白，无玩家输入）' : '（无记录）');
   const guidance = (args?.guidance ?? '').trim();
   const narrativeBody = truncateTail(narrative, MAX_NARRATIVE_CHARS);
   const narrativeBlock = narrativeBody.truncated
     ? `（前文过长已截断，以下仅保留最新 ${MAX_NARRATIVE_CHARS} 字）\n${narrativeBody.text}`
     : narrativeBody.text;
-  const savedOptions = currentTurnOptions(target);
   const savedOptionsBlock = savedOptions.length > 0
     ? savedOptions.map(formatOptionLine).join('\n')
     : '（当前没有已保存的候选项）';
@@ -273,12 +315,14 @@ export function buildCandidateRegenerationPrompt(
   const customRegeneration = getCustomDshPromptOverride(config, 'agy-candidate-regeneration');
   const candidateStoryPreference = getCustomDshPromptOverride(config, 'candidate-story');
   const guidesBlock = buildCandidateGuidesBlock(config);
+  const targetLabel = targetIsOpening ? '#0 开场白' : `#${targetIndex}`;
 
   const contextLines = [
     '[Story Context]',
     `角色卡（charName）: ${cardName}`,
     `玩家名（userName）: ${userName}`,
-    `目标楼层: #${target.index} (turnId: ${target.turnId})`,
+    `目标楼层: ${targetLabel} (turnId: ${targetId})`,
+    ...(targetIsOpening ? ['[目标说明] 故事尚未开始，没有已提交的剧情楼层；请依据开场白正文生成玩家首批可执行的行动。'] : []),
     '[最新用户输入]',
     userInputBlock,
     '[/最新用户输入]',
@@ -286,40 +330,46 @@ export function buildCandidateRegenerationPrompt(
     savedOptionsBlock,
     '[/当前候选项]',
     `[本次额外指导] ${guidance || '（无）'}`,
-    '[最新正文（最新部分）]',
+    targetIsOpening ? '[开场白正文（最新部分）]' : '[最新正文（最新部分）]',
     narrativeBlock,
-    '[/最新正文]',
+    targetIsOpening ? '[/开场白正文]' : '[/最新正文]',
   ];
 
   let prompt: string;
   if (customRegeneration) {
-    const customRendered = renderCustomCandidatePrompt(customRegeneration, target.turnId, guidance);
+    const customRendered = renderCustomCandidatePrompt(customRegeneration, targetId, guidance);
     const runtimeLines = [
       '[候选项重新生成运行时约束]',
-      `目标楼层: #${target.index} (turnId: ${target.turnId})`,
+      `目标楼层: ${targetLabel} (turnId: ${targetId})`,
       '只重新生成本轮候选项，不要续写正文，不要使用 `<wave_options>` 或其他正文输出方式给出选项。',
       '必须通过 call_mcp_tool 一次性提交（不要用正文输出候选项）：',
-      formatCallMcpToolExample(target.turnId),
-      `- turnId 必须原样使用 "${target.turnId}"，不要编造或改动。`,
+      formatCallMcpToolExample(targetId),
+      `- turnId 必须原样使用 "${targetId}"，不要编造或改动。`,
       '- 除这次 call_mcp_tool 外不要调用任何其他工具；不要重复提交。',
       '- 工具成功后只回复 1 行中文（例如“已更新 5 个候选项”）；若工具报错，只回复一行简短中文说明错误，不要重试，也不要改写正文。',
     ];
     prompt = [customRendered, contextLines.join('\n'), runtimeLines.join('\n')].join('\n\n');
   } else {
+    const intro = targetIsOpening
+      ? 'The user asked for initial candidate actions for the story opening (no story floor exists yet). This is NOT story input: do NOT continue the story, do NOT write narrative prose, do NOT dispatch any subagent (writer/analyzer), and do NOT use `<wave_options>` (or any正文输出方式) to output options.'
+      : 'The user sent a manual OOC command to regenerate candidate actions for the current story floor. This is NOT story input: do NOT continue the story, do NOT write narrative prose, do NOT dispatch any subagent (writer/analyzer), and do NOT use `<wave_options>` (or any正文输出方式) to output options.';
+    const task = targetIsOpening
+      ? '为开场白生成 4-6 条首批候选行动：必须紧贴上面的开场白正文，且各选项彼此差异明显。每条候选项使用 `type` 标注类型：`"action"` = 普通行动，`"scene"` = 场景/镜头变化；用 `text` 写候选行动内容（简洁、可直接作为玩家下一条输入）。可以给 `label` 作简短标题，但不是必需。'
+      : '只为本轮生成 4-6 条候选行动：必须紧贴上面的最新正文，且各选项彼此差异明显。每条候选项使用 `type` 标注类型：`"action"` = 普通行动，`"scene"` = 场景/镜头变化；用 `text` 写候选行动内容（简洁、可直接作为玩家下一条输入）。可以给 `label` 作简短标题，但不是必需。';
     const lines = [
       '[Story Director · Candidate Regeneration]',
-      'The user sent a manual OOC command to regenerate candidate actions for the current story floor. This is NOT story input: do NOT continue the story, do NOT write narrative prose, do NOT dispatch any subagent (writer/analyzer), and do NOT use `<wave_options>` (or any正文输出方式) to output options.',
+      intro,
       '',
       ...contextLines,
       '',
       '[Task]',
-      '只为本轮生成 4-6 条候选行动：必须紧贴上面的最新正文，且各选项彼此差异明显。每条候选项使用 `type` 标注类型：`"action"` = 普通行动，`"scene"` = 场景/镜头变化；用 `text` 写候选行动内容（简洁、可直接作为玩家下一条输入）。可以给 `label` 作简短标题，但不是必需。',
+      task,
       '',
       '必须通过 call_mcp_tool 一次性提交（不要用正文输出候选项，不要使用 `<wave_options>`）：',
-      formatCallMcpToolExample(target.turnId),
+      formatCallMcpToolExample(targetId),
       '',
       '提交规则（必须遵守）:',
-      `1. turnId 必须原样使用 "${target.turnId}"，不要编造或改动；只生成 4-6 条、最多 8 条、去重、text 不能为空。`,
+      `1. turnId 必须原样使用 "${targetId}"，不要编造或改动；只生成 4-6 条、最多 8 条、去重、text 不能为空。`,
       '2. 除这次 call_mcp_tool 外不要调用任何其他工具；不要重复提交。',
       '3. 工具成功后只回复 1 行中文（例如“已更新 5 个候选项”），不要附带任何剧情正文。',
       '4. 若工具报错，只回复一行简短中文说明错误，不要重试，也不要改写正文。',
@@ -337,8 +387,8 @@ export function buildCandidateRegenerationPrompt(
   return {
     ok: true,
     prompt,
-    turnId: target.turnId,
-    turnIndex: target.index,
+    turnId: targetId,
+    turnIndex: targetIndex,
   };
 }
 
@@ -412,11 +462,27 @@ export function applyRegeneratedOptions(
   const config = storage.getConfig();
   const storyKey = getActiveStoryKey(config);
   const storyLog = new StoryLogStore(storage.rootDir);
-  const revisionBefore = storyLog.getFileRevision(storyKey)?.revision;
   const turns = storyLog.readTurns(storyKey);
   if (turns.length === 0) {
-    return { ok: false, error: '当前故事还没有可用的 AI 回复楼层，无法保存候选项。' };
+    const requestedTurnId = (args?.turnId ?? '').trim();
+    if (requestedTurnId && requestedTurnId !== OPENING_TURN_ID) {
+      return { ok: false, error: `未找到指定的楼层（turnId: ${requestedTurnId}），无法保存候选项。` };
+    }
+    if (!resolveOpeningNarrative(storage, config, storyKey)) {
+      return { ok: false, error: '当前故事没有开场白正文，无法保存候选项。' };
+    }
+    const session = storage.getSession('default');
+    session.latestOptions = normalized.options;
+    storage.saveSession(session);
+    return {
+      ok: true,
+      turnId: OPENING_TURN_ID,
+      options: normalized.options,
+      count: normalized.options.length,
+    };
   }
+
+  const revisionBefore = storyLog.getFileRevision(storyKey)?.revision;
 
   const picked = pickTargetTurn(turns, args?.turnId);
   if (!picked.turn) {
