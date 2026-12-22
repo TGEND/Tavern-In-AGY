@@ -339,12 +339,98 @@ function escapeHtmlBasic(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+const SAFE_INLINE_TAGS = new Set([
+  'span', 'b', 'strong', 'i', 'em', 'u', 's', 'del', 'small', 'mark', 'sub', 'sup', 'br', 'font',
+]);
+const INLINE_TAG_RE = /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^<>]*?)?)(\/?)>/g;
+
+function safeCssColor(raw: string): string | null {
+  const value = raw.trim();
+  if (/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) return value;
+  if (/^(?:rgb|rgba|hsl|hsla)\(\s*[0-9.%,/\s+-]+\)$/i.test(value)) return value;
+  if (/^[a-z]{3,20}$/i.test(value)) return value.toLowerCase();
+  return null;
+}
+
+function sanitizeInlineStyle(raw: string): string {
+  const declarations: string[] = [];
+  for (const part of raw.split(';')) {
+    const colon = part.indexOf(':');
+    if (colon < 0) continue;
+    const property = part.slice(0, colon).trim().toLowerCase();
+    const value = part.slice(colon + 1).trim();
+    let safe: string | null = null;
+    if (property === 'color' || property === 'background-color') {
+      safe = safeCssColor(value);
+    } else if (property === 'font-weight') {
+      safe = /^(?:normal|bold|bolder|lighter|[1-9]00)$/i.test(value) ? value.toLowerCase() : null;
+    } else if (property === 'font-style') {
+      safe = /^(?:normal|italic|oblique)$/i.test(value) ? value.toLowerCase() : null;
+    } else if (property === 'text-decoration' || property === 'text-decoration-line') {
+      safe = /^(?:none|underline|line-through|overline)(?:\s+(?:underline|line-through|overline))*$/i.test(value)
+        ? value.toLowerCase()
+        : null;
+    }
+    if (safe) declarations.push(`${property}: ${safe}`);
+  }
+  return declarations.join('; ');
+}
+
+function parseInlineAttributes(raw: string): Array<[string, string]> {
+  const attrs: Array<[string, string]> = [];
+  const attrRe = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+)))?/g;
+  for (const match of raw.matchAll(attrRe)) {
+    attrs.push([match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? '']);
+  }
+  return attrs;
+}
+
+function safeInlineTag(name: string, attrsRaw: string, closing: boolean, selfClosing: boolean): string | null {
+  if (!SAFE_INLINE_TAGS.has(name)) return null;
+  if (closing) return name === 'br' ? null : `</${name}>`;
+  if (name === 'br') return '<br>';
+  if (selfClosing) return `<${name}></${name}>`;
+
+  const attrs = parseInlineAttributes(attrsRaw);
+  if (name === 'span') {
+    const styles = attrs
+      .filter(([key]) => key === 'style')
+      .map(([, value]) => sanitizeInlineStyle(value))
+      .filter(Boolean)
+      .join('; ');
+    return styles ? `<span style="${styles}">` : '<span>';
+  }
+  if (name === 'font') {
+    const colorAttr = attrs.find(([key]) => key === 'color');
+    const color = colorAttr ? safeCssColor(colorAttr[1]) : null;
+    return color ? `<font color="${color}">` : '<font>';
+  }
+  return `<${name}>`;
+}
+
+function formatProseFragment(part: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of part.matchAll(INLINE_TAG_RE)) {
+    const index = match.index ?? 0;
+    out += escapeHtmlBasic(part.slice(last, index));
+    const closing = match[1] === '/';
+    const name = match[2].toLowerCase();
+    const attrs = match[3] ?? '';
+    const selfClosing = match[4] === '/';
+    out += safeInlineTag(name, attrs, closing, selfClosing) ?? escapeHtmlBasic(match[0]);
+    last = index + match[0].length;
+  }
+  out += escapeHtmlBasic(part.slice(last));
+  return out
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/“[^”\n]+”|「[^」\n]+」|『[^』\n]+』/g, '<q>$&</q>');
+}
+
 export function proseTextToStMesHtml(text: string, separateLines = false): string {
   // Code spans can contain literal HTML comments. Escape every input fragment before adding markup.
-  const formatText = (part: string) => escapeHtmlBasic(part)
-      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/“[^”\n]+”|「[^」\n]+」|『[^』\n]+』/g, '<q>$&</q>');
+  const formatText = formatProseFragment;
   let escaped = '';
   let offset = 0;
   for (const token of text.matchAll(/<!--[\s\S]*?-->|(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g)) {

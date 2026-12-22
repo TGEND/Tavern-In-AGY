@@ -69,4 +69,19 @@ describe('offline jQuery installation', () => {
     expect(proseTextToStMesHtml('``a`b\n<!--keep-->`` · <!--hide-->').trim())
       .toBe('<p><code>a`b &lt;!--keep--&gt;</code> ·</p>');
   });
+
+  it('renders safe inline formatting HTML and drops unsafe attributes or tags', () => {
+    const html = proseTextToStMesHtml(
+      '<span style="color: #c99b6d; font-weight: bold;">房东婶婶:</span> 喂\n' +
+      '<b>粗体</b><script>alert(1)</script>' +
+      '<span onclick="alert(1)" style="color: red; background-image: url(javascript:alert(1))">x</span><br/>',
+      true,
+    );
+    expect(html).toBe(
+      '<p><span style="color: #c99b6d; font-weight: bold">房东婶婶:</span> 喂</p>\n' +
+      '<p><b>粗体</b>&lt;script&gt;alert(1)&lt;/script&gt;<span style="color: red">x</span><br></p>',
+    );
+    expect(proseTextToStMesHtml('`<span style="color:red">x</span>`', true).trim())
+      .toBe('<p><code>&lt;span style=&quot;color:red&quot;&gt;x&lt;/span&gt;</code></p>');
+  });
 });
