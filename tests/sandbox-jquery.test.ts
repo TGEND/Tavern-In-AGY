@@ -84,4 +84,18 @@ describe('offline jQuery installation', () => {
     expect(proseTextToStMesHtml('`<span style="color:red">x</span>`', true).trim())
       .toBe('<p><code>&lt;span style=&quot;color:red&quot;&gt;x&lt;/span&gt;</code></p>');
   });
+
+  it('keeps lone kaomoji backticks literal instead of swallowing later inline spans as code', () => {
+    const html = proseTextToStMesHtml(
+      '<span style="color: #5c7080; font-weight: bold;">巴尔克·索恩:</span> 放这儿成。 ( `·ω·´ )\n\n' +
+      '他拍了拍手。\n\n' +
+      '<span style="color: #9e8a6b; font-weight: bold;">老厨子格伦:</span> 丫头，鞋往西头看。 ( `·ω·´ )',
+      true,
+    );
+    expect(html).toBe(
+      '<p><span style="color: #5c7080; font-weight: bold">巴尔克·索恩:</span> 放这儿成。 ( `·ω·´ )</p>\n' +
+      '<p>他拍了拍手。</p>\n' +
+      '<p><span style="color: #9e8a6b; font-weight: bold">老厨子格伦:</span> 丫头，鞋往西头看。 ( `·ω·´ )</p>',
+    );
+  });
 });

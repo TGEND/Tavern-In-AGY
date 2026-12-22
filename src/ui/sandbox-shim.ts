@@ -430,12 +430,18 @@ function formatProseFragment(part: string): string {
 
 export function proseTextToStMesHtml(text: string, separateLines = false): string {
   // Code spans can contain literal HTML comments. Escape every input fragment before adding markup.
+  // A single-backtick code span stays on its line, and longer spans stay within a paragraph:
+  // roleplay kaomoji like `( `·ω·´ )` often contain one stray backtick, which must not swallow
+  // the following dialogue (and its inline HTML) into a giant code span.
   const formatText = formatProseFragment;
   let escaped = '';
   let offset = 0;
-  for (const token of text.matchAll(/<!--[\s\S]*?-->|(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g)) {
+  for (const token of text.matchAll(/<!--[\s\S]*?-->|(?<!`)(`{2,})(?!`)((?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?)(?<!`)\1(?!`)|(?<!`)`(?!`)([^`\n]*)`(?!`)/g)) {
     escaped += formatText(text.slice(offset, token.index));
-    if (token[1]) escaped += '<code>' + escapeHtmlBasic(token[2].replace(/\r?\n/g, ' ')) + '</code>';
+    if (!token[0].startsWith('<!--')) {
+      const code = token[1] !== undefined ? token[2] : token[3];
+      if (code !== undefined) escaped += '<code>' + escapeHtmlBasic(code.replace(/\r?\n/g, ' ')) + '</code>';
+    }
     offset = token.index + token[0].length;
   }
   escaped += formatText(text.slice(offset));
