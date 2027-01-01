@@ -286,6 +286,7 @@ export function handleSessionStart(
   // Always auto-resume existing story turns for the active card (or pending fork if staged)
   let resumedStoryBlock = '';
   const recentTurnTexts: string[] = [];
+  const recentChatMessages: { role: 'user' | 'assistant' | 'system'; content: string }[] = [];
   const storyLog = new StoryLogStore(storage.rootDir);
   const activeRegexScripts = resolveRegexScripts(storage.getGlobalRegexScripts(), preset, card);
   // Peek before consuming: a fork staged for a DIFFERENT card must stay on disk so switching back
@@ -299,8 +300,14 @@ export function handleSessionStart(
       session.statData = { ...pendingFork.statData };
     }
     for (const t of pendingFork.turns.slice(-6)) {
-      if (t.userMessage) recentTurnTexts.push(t.userMessage);
-      if (t.narrative) recentTurnTexts.push(t.narrative);
+      if (t.userMessage) {
+        recentTurnTexts.push(t.userMessage);
+        recentChatMessages.push({ role: 'user', content: t.userMessage });
+      }
+      if (t.narrative) {
+        recentTurnTexts.push(t.narrative);
+        recentChatMessages.push({ role: 'assistant', content: t.narrative });
+      }
     }
     resumedStoryBlock = storyLog.formatForForkResume(
       pendingFork.turns,
@@ -319,8 +326,14 @@ export function handleSessionStart(
     const existingTurns = storyLog.readTurns(storyKeyForAnalysis);
     if (existingTurns.length > 0) {
       for (const t of existingTurns.slice(-6)) {
-        if (t.userMessage) recentTurnTexts.push(t.userMessage);
-        if (t.narrative) recentTurnTexts.push(t.narrative);
+        if (t.userMessage) {
+          recentTurnTexts.push(t.userMessage);
+          recentChatMessages.push({ role: 'user', content: t.userMessage });
+        }
+        if (t.narrative) {
+          recentTurnTexts.push(t.narrative);
+          recentChatMessages.push({ role: 'assistant', content: t.narrative });
+        }
       }
       resumedStoryBlock = storyLog.formatForForkResume(
         existingTurns,
@@ -339,6 +352,7 @@ export function handleSessionStart(
   }
   if (pendingDirectorInput) {
     recentTurnTexts.push(pendingDirectorInput);
+    recentChatMessages.push({ role: 'user', content: pendingDirectorInput });
   }
 
   const chatAnalysisLorebook = analyzerEnabled
@@ -363,6 +377,7 @@ export function handleSessionStart(
     session,
     resumedStoryBlock,
     recentTurnTexts,
+    recentChatMessages,
     currentUserInput: pendingDirectorInput || undefined,
     scriptInjectedPrompts,
     plotPlanText: pendingPlotPlan?.planText,

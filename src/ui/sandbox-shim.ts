@@ -2801,7 +2801,7 @@ export function buildSandboxedSrcDoc(rawHtml: string, opts: SandboxShimOptions):
   const eventTypes = ${safeJsonForInlineScript(ST_EVENT_TYPES)};
   const eventSource = { on: eventOn, once: eventOnce, makeFirst: eventMakeFirst, makeLast: eventMakeLast, off: eventRemoveListener, removeListener: eventRemoveListener, emit: eventEmit, emitAndWait: eventEmitAndWait };
   const getRequestHeaders = () => ({ 'Content-Type': 'application/json' });
-  const fallbackSettings = { regexBinding: {}, variables: { global: {} } };
+  const fallbackSettings = { regexBinding: {}, variables: { global: {} }, EjsTemplate: { enabled: true } };
   const SillyTavern = {
     get extensionSettings(){ return window.parent === window ? fallbackSettings : parentContext()?.extensionSettings ?? fallbackSettings; },
     saveSettingsDebounced: () => parentContext()?.saveSettingsDebounced?.(),

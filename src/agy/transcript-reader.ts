@@ -72,6 +72,50 @@ export function readRecentTranscriptTexts(
   }
 }
 
+export interface TranscriptChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+/**
+ * Role-tagged variant of readRecentTranscriptTexts, used by EJS `matchChatMessages()`.
+ * Antigravity transcripts mark user turns as USER_INPUT/USER_EXPLICIT and model output as MODEL/MODEL_SDK.
+ */
+export function readRecentTranscriptMessages(
+  transcriptPath: string | undefined,
+  maxLines = 40,
+): TranscriptChatMessage[] {
+  if (!transcriptPath || !fs.existsSync(transcriptPath)) {
+    return [];
+  }
+  try {
+    const { lines: tailLines } = readTailLines(transcriptPath, DEFAULT_TAIL_BYTES);
+    const lines = tailLines.slice(-maxLines);
+    const messages: TranscriptChatMessage[] = [];
+    for (const line of lines) {
+      try {
+        const obj = JSON.parse(line) as Record<string, unknown>;
+        const content = extractTextFromRecord(obj);
+        if (!content) continue;
+        const type = typeof obj.type === 'string' ? obj.type : '';
+        const source = typeof obj.source === 'string' ? obj.source : '';
+        const role: TranscriptChatMessage['role'] =
+          type === 'USER_INPUT' || source === 'USER_EXPLICIT'
+            ? 'user'
+            : source === 'SYSTEM' || source === 'SYSTEM_SDK' || type === 'SYSTEM_MESSAGE'
+              ? 'system'
+              : 'assistant';
+        messages.push({ role, content });
+      } catch {
+        // Ignore malformed lines
+      }
+    }
+    return messages;
+  } catch {
+    return [];
+  }
+}
+
 function extractTextFromRecord(obj: Record<string, unknown>, depth = 0): string {
   if (depth > 4) return '';
   const candidates = ['text', 'content', 'userMessage', 'assistantMessage', 'response', 'message'];

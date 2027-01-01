@@ -38,7 +38,7 @@ import {
   isAnalyzerTriggerPlaceholder,
   popAndBuildNextSubagentJob,
 } from './analyzer-runner.js';
-import { extractWaveOptions, readLastUserInputStamp, readRecentTranscriptTexts } from './transcript-reader.js';
+import { extractWaveOptions, readLastUserInputStamp, readRecentTranscriptMessages, readRecentTranscriptTexts } from './transcript-reader.js';
 import {
   buildCandidateRegenerationPrompt,
   isRegenerateOptionsCommand,
@@ -549,6 +549,7 @@ export function handlePreInvocation(
   }
   // Defensively merge transcript texts with local recentMessages cache
   const transcriptTexts = loadedTurns ? [] : readRecentTranscriptTexts(payload.transcriptPath, 30);
+  const transcriptMessages = loadedTurns ? [] : readRecentTranscriptMessages(payload.transcriptPath, 30);
   const latestOptions = extractWaveOptions(transcriptTexts);
   if (latestOptions.length > 0) {
     session.latestOptions = latestOptions;
@@ -604,6 +605,20 @@ export function handlePreInvocation(
   const scanMessages = transcriptTexts.length > 0
     ? [...transcriptTexts.slice(-10), lastUserInput]
     : nextRecent;
+  let scanChatMessages: { role: 'user' | 'assistant' | 'system'; content: string }[];
+  if (transcriptTexts.length > 0) {
+    scanChatMessages = [...transcriptMessages.slice(-10), { role: 'user', content: lastUserInput }];
+  } else if (loadedTurns && loadedTurns.length > 0) {
+    scanChatMessages = [
+      ...loadedTurns.slice(-10).flatMap((t) => [
+        ...(t.userMessage ? [{ role: 'user' as const, content: t.userMessage }] : []),
+        ...(t.narrative ? [{ role: 'assistant' as const, content: t.narrative }] : []),
+      ]),
+      { role: 'user' as const, content: lastUserInput },
+    ].slice(-20);
+  } else {
+    scanChatMessages = [{ role: 'user', content: lastUserInput }];
+  }
 
   // Fallback: if SessionStart was missed (e.g. user selected card/preset after opening the window,
   // or switched cards mid-session), inject the full SessionStart bundle right before L2/L3!
@@ -685,6 +700,7 @@ export function handlePreInvocation(
       // Scan with the same buffer PreInvocation is about to use, so this fallback bundle honors
       // keyword-triggered entries and their SillyTavern slots instead of injecting constants only.
       recentTurnTexts: scanMessages,
+      recentChatMessages: scanChatMessages,
       tableDbEnabled: tableDbEnabled && Boolean(tableDbLorebook),
     });
     session.variables = startBundle.variables;
@@ -716,6 +732,7 @@ export function handlePreInvocation(
     lorebooks: effectivePreLorebooks,
     session,
     recentMessages: scanMessages,
+    recentChatMessages: scanChatMessages,
     scriptInjectedPrompts,
     tableDbEnabled: tableDbEnabled && Boolean(tableDbLorebook),
   });

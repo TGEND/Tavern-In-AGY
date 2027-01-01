@@ -1756,7 +1756,9 @@ export function AppView() {
     } : current);
     await eventSource.emit(ST_EVENT_TYPES.WORLDINFO_UPDATED, name, fresh.entries);
   }
-  const extensionSettings = useMemo(() => ({ regexBinding: {}, variables: { global: {} } }), [enabledHelperSig]);
+  // TavernInAGY 自带 ST-Prompt-Template 兼容的 EJS 渲染（core/ejs-engine.ts），
+  // 在兼容层如实声明 EjsTemplate 已启用，避免角色卡自检把它误判成“未安装”。
+  const extensionSettings = useMemo(() => ({ regexBinding: {}, variables: { global: {} }, EjsTemplate: { enabled: true } }), [enabledHelperSig]);
   const rowExtras = useMemo(() => new Map<string | object, Record<string, unknown>>(), [cardKey, slotKey]);
   const readContext = () => {
     const chatId = data?.activeChatSlot || 'default';

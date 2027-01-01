@@ -21,7 +21,7 @@ import {
   extractInitVarFromText,
   mergeInitVarDefaults,
 } from './mvu-engine.js';
-import { renderEjsTemplate } from './ejs-engine.js';
+import { renderEjsTemplate, type EjsChatMessage } from './ejs-engine.js';
 import { buildMemoryPromptInstruction, resolveMemoryPluginConfig } from './memory-engine.js';
 import { buildBopomofoFilterHint, filterSensitiveWordsToBopomofo } from './bopomofo-filter.js';
 import { buildPromptPaddingBlock } from './prompt-padding.js';
@@ -303,6 +303,8 @@ export function assembleSessionStart(params: {
   session: SessionRuntime;
   resumedStoryBlock?: string;
   recentTurnTexts?: string[];
+  /** Role-tagged recent chat turns for EJS `matchChatMessages()` */
+  recentChatMessages?: EjsChatMessage[];
   /** Current turn user input (Director Mode); placed strictly BEFORE Depth=0 blocks and Post-History Instructions */
   currentUserInput?: string;
   /** Dynamic prompt blocks injected by helper scripts (`injectPrompts`) before generation */
@@ -320,6 +322,7 @@ export function assembleSessionStart(params: {
     session,
     resumedStoryBlock,
     recentTurnTexts,
+    recentChatMessages,
     currentUserInput,
     scriptInjectedPrompts,
     plotPlanText,
@@ -378,6 +381,7 @@ export function assembleSessionStart(params: {
       card,
       lorebooks: allBooks,
       userName,
+      chatMessages: recentChatMessages,
     });
 
   const renderText = (raw: string): string => evaluateMacros(ejsRender(raw), ctx);
@@ -647,6 +651,8 @@ export function assemblePreInvocation(params: {
   lorebooks: Lorebook[];
   session: SessionRuntime;
   recentMessages: string[];
+  /** Role-tagged recent chat turns for EJS `matchChatMessages()` */
+  recentChatMessages?: EjsChatMessage[];
   scriptInjectedPrompts?: ScriptInjectedPrompt[];
   /** Whether TableDB is currently active (keeps memory contract suppressed in takeover mode) */
   tableDbEnabled?: boolean;
@@ -658,6 +664,7 @@ export function assemblePreInvocation(params: {
     lorebooks,
     session,
     recentMessages,
+    recentChatMessages,
     scriptInjectedPrompts,
     tableDbEnabled,
   } = params;
@@ -693,6 +700,7 @@ export function assemblePreInvocation(params: {
       card,
       lorebooks: allBooks,
       userName,
+      chatMessages: recentChatMessages,
     });
 
   const renderText = (raw: string): string => evaluateMacros(ejsRender(raw), ctx);

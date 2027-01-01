@@ -10,12 +10,18 @@ import {
 } from 'quickjs-emscripten';
 import type { CharacterCard, Lorebook, Preset } from './types.js';
 
+export interface EjsChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
 export interface EjsTemplateContext {
   statData: Record<string, unknown>;
   vars: Record<string, string>;
   card?: CharacterCard | null;
   lorebooks?: Lorebook[];
   userName?: string;
+  chatMessages?: EjsChatMessage[];
 }
 
 const UNSAFE_VAR_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -228,6 +234,7 @@ ${ejsSrc}
       personality: '',
       scenario: '',
     };
+    var chatMessages = Array.isArray(payload.chatMessages) ? payload.chatMessages : [];
 
     var variables = {};
     var varKeys = Object.keys(vars);
@@ -277,6 +284,64 @@ ${ejsSrc}
       return fallback;
     }
 
+    // ST-Prompt-Template scope aliases. TavernInAGY merges global/local/message variable trees,
+    // so cards calling getMessageVar/getLocalVar/getGlobalVar read through the same getvar.
+    function getMessageVar(key, opts) { return getvar(key, opts); }
+    function getLocalVar(key, opts) { return getvar(key, opts); }
+    function getGlobalVar(key, opts) { return getvar(key, opts); }
+
+    // ST-Prompt-Template matchChatMessages(pattern, { start = -2, end = null, role = null, and = false }).
+    // Ranges use inclusive, zero-based indices; negative values count from the end of the chat.
+    function matchChatMessages(pattern, options) {
+      var opts = options && typeof options === 'object' ? options : {};
+      var total = chatMessages.length;
+      if (!total || pattern === null || pattern === undefined) return false;
+      var start = typeof opts.start === 'number' ? opts.start : -2;
+      var end = typeof opts.end === 'number' ? opts.end : null;
+      if (start < 0) start = total + start;
+      if (end === null) end = total - 1;
+      else if (end < 0) end = total + end;
+      if (start < 0) start = 0;
+      if (end >= total) end = total - 1;
+      if (start > end) return false;
+      var role = typeof opts.role === 'string' && opts.role ? opts.role : null;
+      var texts = [];
+      for (var ci = start; ci <= end; ci++) {
+        var msg = chatMessages[ci];
+        if (!msg || (role && msg.role !== role)) continue;
+        var content = msg.content;
+        if (typeof content !== 'string') content = content === null || content === undefined ? '' : String(content);
+        texts.push(content);
+      }
+      if (!texts.length) return false;
+      var patterns = Array.isArray(pattern) ? pattern : [pattern];
+      if (!patterns.length) return false;
+      function matchesOne(p, content) {
+        if (p && Object.prototype.toString.call(p) === '[object RegExp]') {
+          var flags = typeof p.flags === 'string' ? p.flags.replace(/g/g, '') : '';
+          var re = new RegExp(p.source, flags);
+          return re.test(content);
+        }
+        return content.indexOf(String(p)) >= 0;
+      }
+      function matchesAny(p) {
+        for (var ti = 0; ti < texts.length; ti++) {
+          if (matchesOne(p, texts[ti])) return true;
+        }
+        return false;
+      }
+      if (opts.and) {
+        for (var pi = 0; pi < patterns.length; pi++) {
+          if (!matchesAny(patterns[pi])) return false;
+        }
+        return true;
+      }
+      for (var pj = 0; pj < patterns.length; pj++) {
+        if (matchesAny(patterns[pj])) return true;
+      }
+      return false;
+    }
+
     function setvar(key, value) {
       var trimmed = String(key || '').trim();
       if (!trimmed || UNSAFE_KEYS[trimmed]) return;
@@ -320,6 +385,10 @@ ${ejsSrc}
       payload.template,
       {
         getvar: getvar,
+        getMessageVar: getMessageVar,
+        getLocalVar: getLocalVar,
+        getGlobalVar: getGlobalVar,
+        matchChatMessages: matchChatMessages,
         setvar: setvar,
         getwi: getwi,
         getchar: getchar,
@@ -447,6 +516,19 @@ function syncRecordInPlace(target: Record<string, unknown>, source: Record<strin
   }
 }
 
+function normalizeChatMessages(messages?: EjsChatMessage[]): EjsChatMessage[] {
+  if (!Array.isArray(messages)) return [];
+  const out: EjsChatMessage[] = [];
+  for (const m of messages) {
+    if (!m || typeof m !== 'object') continue;
+    const content = typeof m.content === 'string' ? m.content : String(m.content ?? '');
+    const role: EjsChatMessage['role'] =
+      m.role === 'assistant' || m.role === 'system' ? m.role : 'user';
+    out.push({ role, content });
+  }
+  return out.slice(-200);
+}
+
 function buildLorebookLookup(lorebooks?: Lorebook[]): Record<string, string> {
   const wiMap: Record<string, string> = {};
   for (const book of lorebooks ?? []) {
@@ -463,7 +545,8 @@ function buildLorebookLookup(lorebooks?: Lorebook[]): Record<string, string> {
 /**
  * Generic ST-Prompt-Template (EJS) renderer executed inside an isolated QuickJS WASM sandbox.
  * Supports `<% ... %>`, `<%- ... %>`, `<%_ ... _%>`, `print(...)`, `@@preprocessing`,
- * `getvar(key, { defaults })`, `setvar(key, val)`, `getwi(title)`, `getchar()`, and `_` (lodash).
+ * `getvar(key, { defaults })`, scope aliases `getMessageVar/getLocalVar/getGlobalVar`,
+ * `matchChatMessages(pattern, options)`, `setvar(key, val)`, `getwi(title)`, `getchar()`, and `_` (lodash).
  *
  * Security invariants:
  * - Zero host function bridges or host object references exposed to templates.
@@ -497,6 +580,7 @@ export function renderEjsTemplate(template: string, ctx: EjsTemplateContext): st
     template: cleaned,
     statData: ctx.statData ?? {},
     vars: ctx.vars ?? {},
+    chatMessages: normalizeChatMessages(ctx.chatMessages),
     wiMap: cleaned.includes('getwi') ? buildLorebookLookup(ctx.lorebooks) : {},
     charObj: {
       name: ctx.card?.name ?? '',
